@@ -6,6 +6,8 @@
 #include <Adafruit_MPU6050.h>
 #include <Adafruit_Sensor.h>
 #include <Preferences.h>
+#include <time.h>
+#include <sys/time.h>
 #include "wolf.h"
 #include "wolf80.h"
 
@@ -1547,6 +1549,101 @@ static void hmSleep() {
   tone(BUZZER, 784, 80);
 }
 // ============ Главный экран: часть C (запуск) ============
+static constexpr unsigned long LOCK_IDLE_MS = 30000;
+static constexpr int SECONDS_PER_DAY = 86400;
+
+static int calendarMonthDays(int year, int month) {
+  static const int lengths[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  return lengths[month - 1] + (month == 2 && leap);
+}
+
+static long calendarDay(int year, int month, int day) {
+  long total = day - 1;
+  for (int y = 1970; y < year; ++y)
+    total += 365 + (calendarMonthDays(y, 2) == 29);
+  for (int m = 1; m < month; ++m) total += calendarMonthDays(year, m);
+  return total;
+}
+
+static bool readClock(struct tm& local) {
+  const time_t stamp = time(nullptr);
+  // Store the manually entered local wall time directly. No timezone conversion.
+  return stamp >= 1577836800 && gmtime_r(&stamp, &local) != nullptr;
+}
+
+static void lockText(const char* label, int y, int size) {
+  tft.setTextSize(size);
+  tft.setTextColor(ILI9341_WHITE, ILI9341_BLACK);
+  tft.setCursor((320 - (int)strlen(label) * 6 * size) / 2, y);
+  tft.print(label);
+}
+
+static void redrawLock(bool firstDraw) {
+  static int lastMinute = -2;
+  static long lastDays = -2;
+  struct tm local = {};
+  const bool valid = readClock(local);
+  const int minute = valid ? local.tm_hour * 60 + local.tm_min : -1;
+  const long days = valid
+    ? calendarDay(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday) - calendarDay(2025, 4, 27)
+    : -1;
+  if (firstDraw) tft.fillScreen(ILI9341_BLACK);
+  if (firstDraw || minute != lastMinute) {
+    char label[16] = "--:--";
+    if (valid) snprintf(label, sizeof(label), "%02d:%02d", minute / 60, minute % 60);
+    lockText(label, 65, 10);
+    lastMinute = minute;
+  }
+  if (firstDraw || days != lastDays) {
+    char label[40];
+    if (days >= 0) snprintf(label, sizeof(label), "%ld %s TOGETHER", days, days == 1 ? "DAY" : "DAYS");
+    else snprintf(label, sizeof(label), "-- DAYS TOGETHER");
+    tft.fillRect(0, 193, 320, 16, ILI9341_BLACK);
+    lockText(label, 193, 2);
+    lastDays = days;
+  }
+}
+
+static void editHomeClock() {
+  struct tm local = {};
+  const bool valid = readClock(local);
+  int values[] = {valid ? local.tm_year + 1900 : 2026, valid ? local.tm_mon + 1 : 1,
+                  valid ? local.tm_mday : 1, local.tm_hour, local.tm_min};
+  const int mins[] = {2025, 1, 1, 0, 0};
+  const char* labels[] = {"YEAR", "MONTH", "DAY", "HOUR", "MINUTE"};
+  int field = 0;
+  bool redraw = true;
+  encDelta();
+  while (field < 5) {
+    if (redraw) {
+      tft.fillScreen(ILI9341_BLACK);
+      lockText(labels[field], 36, 3);
+      char label[24];
+      snprintf(label, sizeof(label), "%04d-%02d-%02d", values[0], values[1], values[2]);
+      lockText(label, 84, 4);
+      snprintf(label, sizeof(label), "%02d:%02d", values[3], values[4]);
+      lockText(label, 134, 4);
+      lockText("Turn: change  Press: next  Btn1: cancel", 211, 1);
+      redraw = false;
+    }
+    const int d = encDelta();
+    if (d) {
+      const int maxs[] = {2099, 12, calendarMonthDays(values[0], values[1]), 23, 59};
+      const int span = maxs[field] - mins[field] + 1;
+      values[field] = mins[field] + (values[field] - mins[field] + d % span + span) % span;
+      values[2] = min(values[2], calendarMonthDays(values[0], values[1]));
+      redraw = true;
+    }
+    if (backClick()) return;
+    if (knobClick()) { ++field; redraw = true; }
+    delay(5);
+  }
+  const time_t days = calendarDay(values[0], values[1], values[2]);
+  const struct timeval stamp = {days * SECONDS_PER_DAY + values[3] * 3600 + values[4] * 60, 0};
+  settimeofday(&stamp, nullptr);
+}
+
 void runHome() {
   hmCv = new GFXcanvas16(HM_CW, HM_CH);
   if (hmCv == nullptr || hmCv->getBuffer() == nullptr) {
@@ -1571,6 +1668,9 @@ void runHome() {
 
   unsigned long last = 0, lastMove = 0, lastAnim = 0, lastTick = millis();
   int t = 0, tickN = 0;
+  unsigned long lastActivity = millis();
+  bool locked = false;
+  bool auxHeld = digitalRead(BTN2) == LOW || digitalRead(BTN3) == LOW;
 
   while (true) {
     unsigned long now = millis();
@@ -1579,7 +1679,25 @@ void runHome() {
 
     // выбор иконки энкодером
     int d = encDelta();
-    if (d != 0 && now - lastMove > 150) {
+    const bool back = backClick();
+    const bool click = knobClick();
+    const bool aux = digitalRead(BTN2) == LOW || digitalRead(BTN3) == LOW;
+    const bool active = d != 0 || click || back || (aux && !auxHeld);
+    auxHeld = aux;
+    if (active) lastActivity = now;
+    if (locked && active) {
+      locked = false;
+      hmRedrawAll();
+      lastAnim = now;
+      continue;
+    }
+    if (!locked && now - lastActivity >= LOCK_IDLE_MS) {
+      locked = true;
+      redrawLock(true);
+      lastAnim = now;
+    }
+
+    if (!locked && d != 0 && now - lastMove > 150) {
       lastMove = now;
       int old = hmSel;
       hmSel = (hmSel + (d > 0 ? 1 : 4)) % 5;
@@ -1587,10 +1705,9 @@ void runHome() {
       hmCell(hmSel);
       tone(BUZZER, 660, 15);
     }
-    backClick();
 
     // нажатие на ручку: запускаем выбранное
-    if (knobClick()) {
+    if (click) {
       tone(BUZZER, 1047, 60);
       if (hmSel == 0) {
         hmEat();
@@ -1604,10 +1721,11 @@ void runHome() {
       } else if (hmSel == 3) {
         hmStats();
       } else {
-        const char* names[3] = {"Sensor test", "Reset pet", "Back"};
-        int r = hmPick("SETUP", names, 3);
+        const char* names[4] = {"Sensor test", "Reset pet", "Set clock", "Back"};
+        int r = hmPick("SETUP", names, 4);
         if (r == 0) { runSensor(); }
         else if (r == 1) { hmFood = 80; hmFun = 80; hmEnergy = 80; hmSave(); }
+        else if (r == 2) editHomeClock();
       }
       hmMask = hmLowMask();
       hmRedrawAll();
@@ -1615,7 +1733,7 @@ void runHome() {
       backClick();
       encDelta();
       lastAnim = millis();
-      lastTick = millis();
+      lastTick = lastActivity = millis();
       continue;
     }
 
@@ -1630,15 +1748,15 @@ void runHome() {
       uint8_t m = hmLowMask();
       if (m != hmMask) {
         hmMask = m;
-        for (int i = 0; i < 3; i++) hmCell(i);
+        if (!locked) for (int i = 0; i < 3; i++) hmCell(i);
       }
     }
 
     // лёгкое покачивание волка
     if (now - lastAnim > 120) {
       lastAnim = now;
-      t++;
-      hmDrawWolf(hmMask ? 3 : 0, t);
+      if (locked) redrawLock(false);
+      else hmDrawWolf(hmMask ? 3 : 0, ++t);
     }
   }
 }
