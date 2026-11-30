@@ -6,34 +6,78 @@
 #include <Adafruit_MPU6050.h>
 #include <Adafruit_Sensor.h>
 #include <Preferences.h>
-#include "wolf.h"
 #include "wolf80.h"
+#include "barscene.h"
+#include "goose_sprites.h"
+#include "pour_art.h"
+#include "pour_mug_runs.h"
+#include "pour_reactions.h"
+#include "pour_time_clock.h"
 
-#define TFT_SCK  12
-#define TFT_MOSI 11
-#define TFT_CS   10
-#define TFT_DC   14
-#define I2C_SDA  8
-#define I2C_SCL  9
-#define ENC_CLK  4
-#define ENC_DT   5
-#define ENC_SW   6
-#define BTN1 16
-#define BTN2 17
-#define BTN3 18
-#define BUZZER 7
+#include "board_pins.h"
+#include "game_memory.h"
+#include "input_core.h"
+#if defined(CONFIG_IDF_TARGET_ESP32P4) && defined(ARDUINO_ARCH_ESP32)
+#define REAL_P4 1
+#include "p4_display.h"
+#endif
 
-Adafruit_ILI9341 tft(&SPI, TFT_DC, TFT_CS, -1);
+#ifdef REAL_P4
+P4Display tft;
+#else
+Adafruit_ILI9341 tft(&SPI, TFT_DC, TFT_CS, TFT_RST);
+#endif
 Adafruit_MPU6050 mpu;
 Preferences prefs;
 bool mpuOk = false;
+#ifdef REAL_P4
+#include "p4_hardware.h"
+#endif
+static uint32_t pausedMs=0,clockHold=0;static volatile bool clockPaused=false;
+static unsigned long IRAM_ATTR gameMillis(){return clockPaused?clockHold:millis()-pausedMs;}
+static void gameDelay(unsigned long ms);
+static void systemService();
+static int activeGame=0,resumeMode=0;
+static uint8_t systemVolume=60;static bool systemMuted=false;
+struct CatoCheckpoint {float y=135,speed=0,pipeX=320;int32_t phase=0,score=0,kind=0,gap=112,best=0;uint32_t jumpAge=1000;};
+static CatoCheckpoint catoCheckpoint;
+static void loadCheckpoint();
+static void restorePour();
+static void applyVolume(){
+#ifdef REAL_P4
+ Speaker::volume=systemVolume;Speaker::muted=systemMuted;
+#endif
+}
+static void gameTone(int pin,unsigned hz,unsigned ms=0){
+#ifdef REAL_P4
+ Speaker::tone(hz,ms);
+#else
+ if(!systemMuted&&systemVolume)tone(pin,hz,ms);
+#endif
+}
+static void gameNoTone(int pin){
+#ifdef REAL_P4
+ Speaker::stop();
+#else
+ noTone(pin);
+#endif
+}
+static void readMpu(sensors_event_t* a,sensors_event_t* g,sensors_event_t* t){
+#ifdef REAL_P4
+ auto s=Hardware::snapshot();*a=s.accel;*g=s.gyro;*t=s.temp;
+#else
+ mpu.getEvent(a,g,t);
+#endif
+}
+
 
 volatile int position = 0;
 volatile unsigned long lastEdge = 0;
 int lastPos = 0;
-bool knobWas = false, backWas = false;
-unsigned long knobT = 0, backT = 0;
+bool confirmWas = false, backWas = false;
+unsigned long confirmT = 0, backT = 0;
 
+#ifndef REAL_P4
 void IRAM_ATTR onTurn() {
   unsigned long now = micros();
   if (now - lastEdge < 2000) return;
@@ -42,87 +86,43 @@ void IRAM_ATTR onTurn() {
   else position--;
 }
 
+#endif
 // Сколько щелчков энкодера прошло с прошлого вызова
 int encDelta() {
+#ifdef REAL_P4
+ return Hardware::menuDelta();
+#else
   int p = position;
   int d = p - lastPos;
   lastPos = p;
   return d;
+#endif
 }
 
-// Нажатие на ручку энкодера (срабатывает один раз за нажатие)
-bool knobClick() {
-  bool pr = (digitalRead(ENC_SW) == LOW);
-  bool c = pr && !knobWas && (millis() - knobT > 250);
-  if (c) knobT = millis();
-  knobWas = pr;
+// Нажатие кнопки 3 (срабатывает один раз за нажатие)
+bool confirmClick() {
+#ifdef REAL_P4
+ return Hardware::take(Controls::A);
+#else
+  bool pr = (digitalRead(BTN3) == LOW);
+  bool c = pr && !confirmWas && (millis() - confirmT > 250);
+  if (c) confirmT = millis();
+  confirmWas = pr;
   return c;
+#endif
 }
 
 // Нажатие кнопки 1 = "назад"
 bool backClick() {
+#ifdef REAL_P4
+ return Hardware::take(Controls::B);
+#else
   bool pr = (digitalRead(BTN1) == LOW);
   bool c = pr && !backWas && (millis() - backT > 250);
   if (c) backT = millis();
   backWas = pr;
   return c;
-}
-
-void runPour();
-void runSensor();
-void runWater();
-void runGame();
-void runSoon() {
-  tft.fillScreen(ILI9341_BLACK);
-  tft.setTextSize(3);
-  tft.setTextColor(ILI9341_PINK);
-  tft.setCursor(52, 100);
-  tft.print("Coming soon!");
-  delay(1200);
-}
-
-struct Item {
-  const char* name;
-  void (*run)();
-  uint16_t color;
-};
-
-Item items[] = {
- {"Pour Time",   runGame,   ILI9341_YELLOW},
-  {"Water demo",  runWater,  ILI9341_CYAN},
-  {"Sensor test", runSensor, ILI9341_GREEN},
-  {"Pet (soon)",  runSoon,   ILI9341_PINK}
-};
-const int ITEM_COUNT = 4;
-int sel = 0;
-
-void drawRow(int i) {
-  int y = 40 + i * 44;
-  bool on = (i == sel);
-  uint16_t c = items[i].color;
-  if (on) {
-    tft.fillRoundRect(30, y, 260, 36, 8, c);
-  } else {
-    tft.fillRoundRect(30, y, 260, 36, 8, ILI9341_BLACK);
-    tft.drawRoundRect(30, y, 260, 36, 8, c);
-  }
-  tft.setTextSize(2);
-  tft.setTextColor(on ? ILI9341_BLACK : c);
-  tft.setCursor(48, y + 10);
-  tft.print(items[i].name);
-}
-
-void drawMenu() {
-  tft.fillScreen(ILI9341_BLACK);
-  tft.setTextSize(3);
-  tft.setTextColor(ILI9341_WHITE);
-  tft.setCursor(124, 12);
-  tft.print("MENU");
-  for (int i = 0; i < ITEM_COUNT; i++) drawRow(i);
-  tft.setTextSize(1);
-  tft.setTextColor(ILI9341_DARKGREY);
-  tft.setCursor(60, 215);
-  tft.print("Turn knob: choose   Press knob: start");
+#endif
 }
 
 void setup() {
@@ -130,327 +130,35 @@ void setup() {
   pinMode(BTN1, INPUT_PULLUP);
   pinMode(BTN2, INPUT_PULLUP);
   pinMode(BTN3, INPUT_PULLUP);
+#ifndef REAL_P4
   pinMode(ENC_CLK, INPUT_PULLUP);
   pinMode(ENC_DT, INPUT_PULLUP);
   pinMode(ENC_SW, INPUT_PULLUP);
   pinMode(BUZZER, OUTPUT);
 
   SPI.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
+#endif
     tft.begin(40000000);
   tft.setRotation(1);
+  tft.fillScreen(ILI9341_BLACK);
 
   Wire.begin(I2C_SDA, I2C_SCL);
   mpuOk = mpu.begin(0x68, &Wire);
 
+#ifdef REAL_P4
+  Hardware::begin();
+  loadCheckpoint();
+#else
   attachInterrupt(digitalPinToInterrupt(ENC_CLK), onTurn, FALLING);
-  tone(BUZZER, 880, 100);
-  drawMenu();
+  for(int p:{DPAD_UP,DPAD_DOWN,DPAD_LEFT,DPAD_RIGHT,BUTTON_MENU,BUTTON_POWER})pinMode(p,INPUT_PULLUP);
+#endif
+  applyVolume();
+  gameTone(BUZZER, 880, 100);
 }
 
-void oldLoop() {
-  delay(5);
-  static unsigned long lastMove = 0;
+#define delay gameDelay
+#define millis gameMillis
 
-  int d = encDelta();
-  if (d != 0 && millis() - lastMove > 150) {
-    lastMove = millis();
-    int old = sel;
-    sel = (sel + (d > 0 ? 1 : ITEM_COUNT - 1)) % ITEM_COUNT;
-    drawRow(old);
-    drawRow(sel);
-    tone(BUZZER, 660, 15);
-  }
-
-  backClick();
-  if (knobClick()) {
-    tone(BUZZER, 1047, 60);
-    items[sel].run();
-    noTone(BUZZER);
-    encDelta();
-    
-  }
-}
-
-// ===================== Pour Time (с волком): часть A =====================
-enum PourState { P_TITLE, P_PLAY, P_RESULT, P_OVER };
-PourState pState = P_TITLE;
-
-const int GX = 210, GY = 50, GW = 64, GH = 160;
-const int STEP_PX = 3;
-const unsigned long ROUND_MS = 60000;
-const uint16_t LIQUID = ILI9341_GREEN;
-const int WCV_W = 128, WCV_H = 148;      // холст с волком
-const int WCV_X = 36, WCV_Y = 52;        // где он на экране
-
-int fillPx = 0, targetPx = 80, money = 0, best = 0, shownSecs = -1;
-int pMood = 0, resultT = 0;
-uint16_t panelColor = 0;
-unsigned long roundStart = 0, resultAt = 0, overAt = 0, lastAnim = 0;
-GFXcanvas16* wolfCv = nullptr;
-
-void drawHud(int secs) {
-  tft.fillRect(0, 0, 320, 24, ILI9341_BLACK);
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_WHITE);
-  tft.setCursor(6, 4);
-  tft.print("Time ");
-  tft.print(secs);
-  tft.setCursor(170, 4);
-  tft.print("Money $");
-  tft.print(money);
-}
-
-void drawTarget() {
-  int y = GY + GH - 1 - targetPx;
-  tft.drawFastHLine(GX + 1, y, GW - 2, ILI9341_WHITE);
-  tft.fillTriangle(GX - 14, y - 6, GX - 14, y + 6, GX - 2, y, ILI9341_WHITE);
-  tft.fillTriangle(GX + GW + 14, y - 6, GX + GW + 14, y + 6, GX + GW + 2, y, ILI9341_WHITE);
-}
-
-void drawFill(int oldF, int newF) {
-  if (newF > oldF) {
-    tft.fillRect(GX + 1, GY + GH - 1 - newF, GW - 2, newF - oldF, LIQUID);
-  } else {
-    tft.fillRect(GX + 1, GY + GH - 1 - oldF, GW - 2, oldF - newF, ILI9341_BLACK);
-  }
-  drawTarget();
-}
-
-void drawHeart(int x, int y, int r, uint16_t c) {
-  wolfCv->fillCircle(x - r, y, r, c);
-  wolfCv->fillCircle(x + r, y, r, c);
-  wolfCv->fillTriangle(x - 2 * r, y + 1, x + 2 * r, y + 1, x, y + 3 * r, c);
-}
-
-// mood: 0 спокойный, 1 радость, 2 злость; t: номер кадра анимации
-void drawWolfFrame(int mood, int t) {
-  int ox = 0, oy = 20;
-  if (mood == 1) oy -= (int)(fabsf(sinf(t * 0.45f)) * 14);
-  else if (mood == 2) ox += (int)(sinf(t * 1.8f) * 4);
-  else oy += (int)(sinf(t * 0.4f) * 2);
-
-  wolfCv->fillScreen(panelColor);
-  for (int y = 0; y < WOLF_H; y++) {
-    for (int x = 0; x < WOLF_W; x++) {
-      uint16_t c = pgm_read_word(&wolfImg[y * WOLF_W + x]);
-      if (c != WOLF_KEY) wolfCv->fillRect(ox + x * 2, oy + y * 2, 2, 2, c);
-    }
-  }
-
-  if (mood == 1 && t > 0) {                         // сердечки
-    drawHeart(14, 40 - (t * 2) % 26, 4, ILI9341_PINK);
-    drawHeart(114, 60 - (t * 2 + 10) % 26, 4, ILI9341_PINK);
-  } else if (mood == 2 && t > 0 && (t / 3) % 2 == 0) {  // злой знак
-    wolfCv->fillRect(110, 14, 6, 16, ILI9341_RED);
-    wolfCv->fillRect(110, 34, 6, 6, ILI9341_RED);
-  } else if (mood == 0 && t > 0) {                  // капелька пота
-    wolfCv->fillCircle(112, 36, 4, ILI9341_CYAN);
-    wolfCv->fillTriangle(108, 35, 116, 35, 112, 26, ILI9341_CYAN);
-  }
-
-  tft.drawRGBBitmap(WCV_X, WCV_Y, wolfCv->getBuffer(), WCV_W, WCV_H);
-}
-
-void newCustomer() {
-  uint16_t panels[5] = {
-    tft.color565(34, 44, 66), tft.color565(60, 40, 70), tft.color565(30, 62, 56),
-    tft.color565(72, 50, 36), tft.color565(48, 48, 80)
-  };
-  panelColor = panels[random(5)];
-  targetPx = random(40, 141);
-  fillPx = 0;
-  pMood = 0;
-  resultT = 0;
-  tft.fillRect(0, 214, 320, 26, ILI9341_BLACK);
-  drawWolfFrame(0, 0);
-  tft.fillRect(GX - 20, GY - 2, GW + 40, GH + 6, ILI9341_BLACK);
-  tft.drawRect(GX, GY, GW, GH, ILI9341_WHITE);
-  drawTarget();
-}
-
-void pourTitle() {
-  tft.fillScreen(ILI9341_BLACK);
-  tft.setTextSize(4);
-  tft.setTextColor(ILI9341_YELLOW);
-  tft.setCursor(60, 30);
-  tft.print("POUR TIME");
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_WHITE);
-  tft.setCursor(16, 90);
-  tft.print("Turn knob: pour");
-  tft.setCursor(16, 115);
-  tft.print("Press knob: serve");
-  tft.setCursor(16, 140);
-  tft.print("Fill up to the white line!");
-  tft.setTextSize(1);
-  tft.setTextColor(ILI9341_DARKGREY);
-  tft.setCursor(16, 168);
-  tft.print("Button 1 = back to menu");
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_CYAN);
-  tft.setCursor(16, 195);
-  tft.print("Press knob to start");
-  tft.setCursor(16, 215);
-  tft.print("Best: $");
-  tft.print(best);
-  pState = P_TITLE;
-}
-
-void startRound() {
-  money = 0;
-  roundStart = millis();
-  tft.fillScreen(ILI9341_BLACK);
-  newCustomer();
-  shownSecs = 60;
-  drawHud(shownSecs);
-  encDelta();
-  pState = P_PLAY;
-  tone(BUZZER, 784, 100);
-}
-
-void endRound() {
-  if (money > best) {
-    best = money;
-    prefs.putUInt("best", best);
-  }
-  tft.fillScreen(ILI9341_BLACK);
-  tft.setTextSize(4);
-  tft.setTextColor(ILI9341_RED);
-  tft.setCursor(64, 30);
-  tft.print("TIME UP!");
-  tft.setTextSize(3);
-  tft.setTextColor(ILI9341_WHITE);
-  tft.setCursor(50, 100);
-  tft.print("Money $");
-  tft.print(money);
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_CYAN);
-  tft.setCursor(100, 150);
-  tft.print("Best $");
-  tft.print(best);
-  tft.setTextColor(ILI9341_WHITE);
-  tft.setCursor(52, 200);
-  tft.print("Press knob to play");
-  overAt = millis();
-  pState = P_OVER;
-  tone(BUZZER, 330, 300);
-}// ===================== Pour Time (с волком): часть B =====================
-void serve() {
-  int err = abs(fillPx - targetPx);
-  bool spill = fillPx >= GH - 2;
-  int tip = 0, mood = 2;
-  const char* msg = "TOO MUCH";
-  uint16_t col = ILI9341_RED;
-
-  if (spill) {
-    msg = "SPILLED!";
-  } else if (err <= 3) {
-    tip = 5; mood = 1; msg = "PERFECT +$5"; col = ILI9341_GREEN;
-  } else if (err <= 8) {
-    tip = 3; mood = 1; msg = "GOOD +$3"; col = ILI9341_GREEN;
-  } else if (err <= 16) {
-    tip = 1; mood = 0; msg = "OK +$1"; col = ILI9341_YELLOW;
-  } else if (fillPx < targetPx) {
-    msg = "TOO LITTLE";
-    mood = 0;
-  }
-
-  money += tip;
-  pMood = mood;
-  resultT = 0;
-  lastAnim = millis();
-  drawWolfFrame(mood, 0);
-  tft.fillRect(0, 214, 320, 26, ILI9341_BLACK);
-  tft.setTextSize(2);
-  tft.setTextColor(col);
-  tft.setCursor(10, 218);
-  tft.print(msg);
-  drawHud(shownSecs);
-
-  if (tip >= 5) tone(BUZZER, 784, 80);
-  else if (tip > 0) tone(BUZZER, 659, 100);
-  else tone(BUZZER, 200, 250);
-
-  resultAt = millis();
-  pState = P_RESULT;
-}
-
-void runPour() {
-  wolfCv = new GFXcanvas16(WCV_W, WCV_H);
-  if (wolfCv == nullptr || wolfCv->getBuffer() == nullptr) {
-    tft.fillScreen(ILI9341_BLACK);
-    tft.setTextSize(2);
-    tft.setTextColor(ILI9341_RED);
-    tft.setCursor(20, 100);
-    tft.print("Not enough memory");
-    delay(1500);
-    delete wolfCv;
-    wolfCv = nullptr;
-    return;
-  }
-
-  prefs.begin("pour", false);
-  best = prefs.getUInt("best", 0);
-  pourTitle();
-  encDelta();
-
-  while (true) {
-    delay(5);
-    unsigned long now = millis();
-    bool click = knobClick();
-    if (backClick()) break;
-
-    if (pState == P_TITLE) {
-      if (click) startRound();
-
-    } else if (pState == P_PLAY) {
-      long left = (long)ROUND_MS - (long)(now - roundStart);
-      if (left <= 0) { endRound(); continue; }
-
-      int secs = (left + 999) / 1000;
-      if (secs != shownSecs) {
-        shownSecs = secs;
-        drawHud(shownSecs);
-      }
-
-      int d = encDelta();
-      if (d != 0) {
-        int nf = constrain(fillPx + d * STEP_PX, 0, GH - 2);
-        if (nf != fillPx) {
-          drawFill(fillPx, nf);
-          fillPx = nf;
-          tone(BUZZER, 300 + nf * 3, 15);
-        }
-        if (fillPx >= GH - 2) { serve(); continue; }
-      }
-      if (click) serve();
-
-    } else if (pState == P_RESULT) {
-      if (now - lastAnim > 45) {
-        lastAnim = now;
-        resultT++;
-        drawWolfFrame(pMood, resultT);
-      }
-      if (now - resultAt > 1100) {
-        if ((long)ROUND_MS - (long)(now - roundStart) <= 0) {
-          endRound();
-        } else {
-          newCustomer();
-          encDelta();
-          pState = P_PLAY;
-        }
-      }
-
-    } else if (pState == P_OVER) {
-      if (click && now - overAt > 600) startRound();
-    }
-  }
-
-  delete wolfCv;
-  wolfCv = nullptr;
-  prefs.end();
-  noTone(BUZZER);
-}
 void printVal(int x, int y, const char* name, float v) {
   char line[24];
   snprintf(line, sizeof(line), "%s %7.2f", name, v);
@@ -467,7 +175,7 @@ void runSensor() {
   tft.setTextSize(1);
   tft.setTextColor(ILI9341_DARKGREY);
   tft.setCursor(10, 228);
-  tft.print("Button 1 or knob: back");
+  tft.print("Btn1 or Btn3: back");
 
   if (!mpuOk) {
     tft.setTextSize(2);
@@ -484,19 +192,19 @@ void runSensor() {
   int bx = 160, by = 175;
 
   tft.drawRect(20, 124, 280, 96, ILI9341_DARKGREY);
-  knobClick();
+  confirmClick();
   backClick();
 
   while (true) {
     delay(5);
-    bool k = knobClick();
+    bool k = confirmClick();
     bool b = backClick();
     if (k || b) break;
 
     if (mpuOk && millis() - lastRead > 100) {
       lastRead = millis();
       sensors_event_t a, g, t;
-      mpu.getEvent(&a, &g, &t);
+      readMpu(&a, &g, &t);
 
       float v[6] = {a.acceleration.x, a.acceleration.y, a.acceleration.z,
                     g.gyro.x, g.gyro.y, g.gyro.z};
@@ -519,15 +227,13 @@ void runSensor() {
       }
     }
   }
-}void runWater();
-void runGame();
-// ===================== Water demo: часть A =====================
+}
+// Water simulation shared by the Pour Time renderer.
 #define W_CW 100            // ширина холста со стаканом
 #define W_CH 160            // высота холста
 #define W_COL 2             // ширина одного столбика воды
 #define W_N 46              // число столбиков
 #define W_X0 4              // левый край воды
-const int W_SCR_X = 190, W_SCR_Y = 42;   // где стакан на экране
 const float TILT_SIGN = 1.0f;            // если вода наклоняется "не туда", поставь -1.0f
 
 struct Drop   { float x, y, vx, vy; bool on; };
@@ -622,53 +328,6 @@ void wUpdateParticles() {
     if (f.life > 0) f.life--;
     if (f.life == 0) f.on = false;
   }
-}// ===================== Water demo: часть B =====================
-void wDraw(GFXcanvas16* cv, bool streaming, int sx,
-           uint16_t cWater, uint16_t cTop, uint16_t cBub, uint16_t cGlass) {
-  cv->fillScreen(0);
-
-  // вода
-  ;  int ys[W_N];
-  int yMax = 0;
-  for (int i = 0; i < W_N; i++) {
-    ys[i] = (int)wSurf(i);
-    if (ys[i] > yMax) yMax = ys[i];
-  }
-  int bodyTop = (yMax < W_CH - 6) ? yMax : (W_CH - 3);
-  for (int y = bodyTop; y < W_CH - 3; y++) {
-    cv->drawFastHLine(W_X0, y, W_N * W_COL, cWater);
-  }
-  for (int i = 0; i < W_N; i++) {
-    if (ys[i] >= W_CH - 5) continue;
-    int x = W_X0 + i * W_COL;
-    if (bodyTop > ys[i]) cv->fillRect(x, ys[i], W_COL, bodyTop - ys[i], cWater);
-    cv->fillRect(x, ys[i], W_COL, 2, cTop);
-  }
-  
-
-  // струя
-  if (streaming) {
-    cv->fillRect(sx - 1, 0, 3, (int)wSurf(wCol(sx)), cTop);
-  }
-
-  // пузырьки, капли, пена
-  for (auto &b : bubs) {
-    if (b.on) cv->drawCircle((int)b.x, (int)b.y, b.r, cBub);
-  }
-  for (auto &d : drops) {
-    if (d.on) cv->fillRect((int)d.x, (int)d.y, 2, 2, cTop);
-  }
-  for (auto &f : foams) {
-    if (f.on) cv->fillCircle((int)f.x, (int)wSurf(wCol(f.x)) - 1, 2, 0xFFFF);
-  }
-
-  // стакан (сверху открыт)
-  cv->drawFastVLine(0, 20, W_CH - 20, cGlass);
-  cv->drawFastVLine(1, 20, W_CH - 20, cGlass);
-  cv->drawFastVLine(W_CW - 1, 20, W_CH - 20, cGlass);
-  cv->drawFastVLine(W_CW - 2, 20, W_CH - 20, cGlass);
-  cv->drawFastHLine(0, W_CH - 1, W_CW, cGlass);
-  cv->drawFastHLine(0, W_CH - 2, W_CW, cGlass);
 }
 
 void wReset() {
@@ -679,301 +338,274 @@ void wReset() {
   wLevel = 40;
 }
 
-void runWater() {
-  GFXcanvas16* cv = new GFXcanvas16(W_CW, W_CH);
-  if (cv == nullptr || cv->getBuffer() == nullptr) {
-    tft.fillScreen(ILI9341_BLACK);
-    tft.setTextSize(2);
-    tft.setTextColor(ILI9341_RED);
-    tft.setCursor(20, 100);
-    tft.print("Not enough memory");
-    delay(1500);
-    delete cv;
-    return;
-  }
-
-  const uint16_t cWater = tft.color565(30, 110, 255);
-  const uint16_t cTop   = tft.color565(130, 205, 255);
-  const uint16_t cBub   = tft.color565(210, 235, 255);
-  const uint16_t cGlass = tft.color565(170, 180, 190);
-
-  tft.fillScreen(ILI9341_BLACK);
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_CYAN);
-  tft.setCursor(10, 10);
-  tft.print("Water demo");
-  tft.setTextSize(1);
-  tft.setTextColor(ILI9341_LIGHTGREY);
-  tft.setCursor(10, 44);  tft.print("Turn knob: pour");
-  tft.setCursor(10, 58);  tft.print("Press knob: empty");
-  tft.setCursor(10, 72);  tft.print("Btn 2 hold: pour");
-  tft.setCursor(10, 86);  tft.print("Btn 3 hold: bubbles");
-  tft.setCursor(10, 100); tft.print("Tilt sensor: slosh");
-  tft.setCursor(10, 114); tft.print("Btn 1: back");
-
-  wReset();
-  knobClick();
-  backClick();
-  encDelta();
-  unsigned long lastFrame = 0, fpsT = millis();
-  int frames = 0, frameNo = 0, pouring = 0;
-  float tilt = 0;
-  unsigned long tCalc = 0, tPush = 0;
-  while (true) {
-    unsigned long now = millis();
-    if (now - lastFrame < 20) { delay(1); continue; }
-    lastFrame = now;
-    frameNo++;
-
-    bool k = knobClick();
-    bool b = backClick();
-    if (b) break;
-    if (k) { wReset(); tone(BUZZER, 300, 60); }
-
-    int d = encDelta();
-    if (d > 0) {
-      pouring = min(pouring + d * 5, 30);
-      tone(BUZZER, 350 + (int)wLevel * 3, 12);
-    } else if (d < 0) {
-      wLevel = max(0.0f, wLevel + d * 3.0f);
-    }
-    if (digitalRead(BTN2) == LOW) pouring = max(pouring, 2);
-    if (digitalRead(BTN3) == LOW) {
-      spawnBubble(random(8, W_CW - 8), W_CH - 6, 1 + random(3));
-      spawnBubble(random(8, W_CW - 8), W_CH - 6, 1 + random(3));
-    }
-
-    // наклон
-    if (mpuOk && frameNo % 2 == 0) {
-      sensors_event_t a, g, t;
-      mpu.getEvent(&a, &g, &t);
-      float tt = constrain(a.acceleration.x / 9.8f, -1.0f, 1.0f) * TILT_SIGN;
-      tilt = tilt * 0.7f + tt * 0.3f;
-    }
-
-    // струя
-    bool streaming = pouring > 0;
-    int sx = W_CW / 2 + (int)(sinf(frameNo * 0.3f) * 1.5f);
-    if (streaming) {
-      pouring--;
-      wLevel = min(wLevel + 0.7f, 130.0f);
-      int c = wCol(sx);
-      wv[c] -= 1.2f;
-      if (c > 0) wv[c - 1] -= 0.6f;
-      if (c < W_N - 1) wv[c + 1] -= 0.6f;
-      if (random(100) < 70) {
-        spawnDrop(sx, wSurf(c) - 2, random(-15, 16) / 10.0f, -random(20, 45) / 10.0f);
-      }
-      if (random(100) < 15) {
-        spawnBubble(sx + random(-3, 4), wSurf(c) + 6, 1 + random(2));
-      }
-    }
-
-    // газировка: редкие пузырьки со дна
-    if (wLevel > 25 && random(100) < 6) {
-      spawnBubble(random(8, W_CW - 8), W_CH - 6, 1 + random(2));
-    }
-    unsigned long t0 = micros();
-    wUpdateWaves(tilt);
-    wUpdateParticles();
-    wDraw(cv, streaming, sx, cWater, cTop, cBub, cGlass);
-    unsigned long t1 = micros();
-    tft.drawRGBBitmap(W_SCR_X, W_SCR_Y, cv->getBuffer(), W_CW, W_CH);
-    unsigned long t2 = micros();
-    tCalc += t1 - t0;
-    tPush += t2 - t1;
-
-    // счётчик кадров
-    frames++;
-    if (now - fpsT >= 1000) {
-      tft.setTextSize(1);
-      tft.setTextColor(ILI9341_YELLOW, ILI9341_BLACK);
-      tft.setCursor(10, 196);
-      tft.print("FPS ");
-      tft.print(frames);
-      tft.print("   ");
-      tft.setCursor(10, 208);
-      tft.print("calc ");
-      tft.print(frames ? tCalc / frames / 1000 : 0);
-      tft.print(" ms  push ");
-      tft.print(frames ? tPush / frames / 1000 : 0);
-      tft.print(" ms   ");
-            Serial.print("FPS ");
-      Serial.print(frames);
-      Serial.print("  calc us: ");
-      Serial.print(frames ? tCalc / frames : 0);
-      Serial.print("  push us: ");
-      Serial.println(frames ? tPush / frames : 0);
-      frames = 0;
-      tCalc = 0;
-      tPush = 0;
-      fpsT = now;
-    }
-  }
-
-  delete cv;
-  noTone(BUZZER);
-}
-  // ============ Pour Time 2 (волк + живая вода): часть A ============
+// ============ Pour Time: бар с гусём и живая вода ============
 enum GmState { GM_TITLE, GM_PLAY, GM_RESULT, GM_OVER };
 static GmState gmState = GM_TITLE;
 
-static const int GM_GX = 196, GM_GY = 48;      // стакан на экране
-static const int GM_WX = 40,  GM_WY = 48;      // волк в игре
-static const int GM_WW = 128, GM_WH = 156;     // холст волка
+// Glass and character canvases align with the reference counter.
+static const int GM_GX = 197, GM_GY = 72, GM_CW = 62, GM_CH = 84;
+static const int GM_MUG_X = 205, GM_MUG_Y = 85, GM_TOP = 95, GM_BOTTOM = 135;
 static const unsigned long GM_ROUND_MS = 60000;
 static const int GM_MAX_LEVEL = 130;
+static const float GM_POUR_PER_FRAME = 0.875f; // +25% к прежним 0.7
+static const int GM_EX = 71, GM_EY = 48, GM_EW = GM_GX - GM_EX, GM_EH = 110;
+static_assert(GM_EW >= PourReaction::size && GM_EH >= PourReaction::size,
+              "Goose canvas must hold a complete reaction");
+enum GooseMood { GOOSE_IDLE, GOOSE_HAPPY, GOOSE_DELIGHTED, GOOSE_SAD, GOOSE_ANGRY,
+                 GOOSE_THUMBS_UP, GOOSE_CHEEK_TEAR, GOOSE_OVERFLOW };
+static GooseMood gGooseMood = GOOSE_IDLE;
+static unsigned long gGooseSince = 0, gGooseFrameAt = 0;
+static_assert(GM_EX + GM_EW <= GM_GX && GM_EY + GM_EH <= BAR_Y + BAR_H,
+              "Goose animation overlaps glass or leaves scene");
+static_assert(GM_GX >= 0 && GM_GX + GM_CW <= BAR_W, "Glass outside scene");
+static_assert(GM_GY >= BAR_Y && GM_GY + GM_CH <= BAR_Y + BAR_H,
+              "Glass outside scene");
 
-static GFXcanvas16* gmWolf = nullptr;
-static GFXcanvas16* gmGlass = nullptr;
-static uint16_t gBG, gShadow, gWater, gDeep, gTop, gBub, gGlassC, gGlassHi;
-static int gmWolfX = GM_WX, gmWolfY = GM_WY;
-static int gTarget = 70, gMoney = 0, gBest = 0, gSecs = 60, gMood = 3, gT = 0, gPouring = 0;
-static unsigned long gRoundStart = 0, gResultAt = 0, gOverAt = 0, gAnimAt = 0;
+static GameCanvas16* gmGlass = nullptr;
+static GameCanvas16* gmGoose = nullptr;
+static uint16_t gBG, gWater, gDeep, gTop, gBub, gGlassHi;
+static int gTarget = 70, gMoney = 0, gBest = 0, gSecs = 60;
+static unsigned long gRoundStart = 0, gResultAt = 0, gOverAt = 0;
+// Bridge gaps between encoder detents visually, without queuing any liquid.
+static unsigned long gLastDialAt = 0;
+static bool gDialStreamVisible = false;
+static const unsigned long GM_STREAM_GAP_MS = 120;
 static float gTilt = 0;
+static bool gSpillOccurred = false;
+static char gResultMessage[24]={};
+static float gFoamHeight = 0; // Same vertical units as wLevel.
 
-static const char* const GM_HEART[6] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
-static const char* const GM_DROP[5] = {"..X..", ".XXX.", "XXXXX", "XXXXX", ".XXX."};
+static float gmFillHeight() { return wLevel + gFoamHeight; }
+static bool gmSpilled() { return gmFillHeight() >= GM_MAX_LEVEL - 1; }
 
 static void gmInitColors() {
-  gBG       = tft.color565(22, 28, 52);
-  gShadow   = tft.color565(12, 16, 32);
-  gWater    = tft.color565(30, 110, 255);
-  gDeep     = tft.color565(20, 70, 200);
-  gTop      = tft.color565(130, 205, 255);
-  gBub      = tft.color565(210, 235, 255);
-  gGlassC   = tft.color565(150, 165, 190);
-  gGlassHi  = tft.color565(220, 235, 255);
+  gBG = ILI9341_BLACK;
+  gWater = tft.color565(135, 135, 135);
+  gDeep = tft.color565(91, 91, 91);
+  gTop = tft.color565(207, 207, 207);
+  gBub = tft.color565(245, 245, 245);
+
+  gGlassHi = tft.color565(245, 229, 207);
+}
+
+// Stream flash artwork through small RAM strips: the RAM bitmap overload
+// sends contiguous SPI data instead of reading and sending individual pixels.
+static void gmRestoreScene(int y, int height) {
+  uint16_t strip[BAR_W * 8];
+  for (int row=y; row<y+height; row+=8) {
+    const int rows=min(8,y+height-row);
+    memcpy(strip,barScene+row*BAR_W,BAR_W*rows*sizeof(uint16_t));
+    tft.drawRGBBitmap(0,row,strip,BAR_W,rows);
+  }
+}
+static void gmScene() {
+  static_assert(BAR_W == 320 && BAR_H == 240 && BAR_Y == 0, "Full LCD background required");
+  gmRestoreScene(0,240);
+  PourTimeClock::drawLeftFoot(tft);
+}
+
+// Water height, target marker and wing use the same 41 cavity rows.
+static int gmLevelRow(float level) {
+  return constrain((int)lroundf(40 * (1 - level / GM_MAX_LEVEL)), 0, 40);
+}
+static float gWingLevel = 65;
+static int gWingRow = 20;
+static unsigned long gWingAt;
+static void gmDrawWing(GFXcanvas16 &canvas, int ox, int oy) {
+  for (uint32_t i = PourArt::wingOffset[gWingRow]; i < PourArt::wingOffset[gWingRow+1]; ++i) {
+    const auto &r = PourArt::wing[i];
+    // RGB565 samples from the torso, from outline to feather highlight.
+    static constexpr uint16_t colors[] = {0x0000,0x1082,0x2104,0x3186,
+      0x4207,0x5289,0x630b,0x7b8d,0x8c0f,0x9c91,0xad13,0xbd94,
+      0xce16,0xde98,0xef1a,0xff9c};
+    canvas.drawFastHLine(PourArt::wingX+r.x-ox, PourArt::wingY+r.y-oy,
+                         r.width, colors[r.shade]);
+  }
+}
+template<size_t N>
+static size_t gmReactionIndex(const uint16_t (&starts)[N], unsigned long elapsed) {
+  size_t frame = 0;
+  while (frame+1 < N && starts[frame+1] <= elapsed) ++frame;
+  return frame;
+}
+
+static const uint16_t* gmReactionRows(unsigned long elapsed) {
+  using namespace PourReaction;
+  switch (gGooseMood) {
+    case GOOSE_THUMBS_UP:  return thumb[0];
+    case GOOSE_CHEEK_TEAR: return tear[gmReactionIndex(tearStarts, elapsed)];
+    case GOOSE_OVERFLOW:   return spill[gmReactionIndex(spillStarts, elapsed)];
+    default:               return nullptr;
+  }
+}
+
+static void gmDrawGoose(unsigned long elapsed) {
+  uint16_t *buffer = gmGoose->getBuffer();
+  const uint16_t *reaction = gmReactionRows(elapsed);
+  const bool blink = elapsed % 3200 >= 3070;
+  const uint16_t *classic = gGooseMood == GOOSE_SAD ? gooseSad :
+                            gGooseMood == GOOSE_ANGRY ? gooseSpill : goosePerfect;
+  for (int y=0; y<GM_EH; ++y) {
+    uint16_t *line = buffer+y*GM_EW;
+    memcpy(line, barScene+(GM_EY-BAR_Y+y)*BAR_W+GM_EX, GM_EW*sizeof(*line));
+    if (y>=PourReaction::size) continue;
+    const uint16_t *src;
+    int left=0, width=PourReaction::size;
+    if (reaction) {
+      src = PourReaction::pixels[reaction[y]];
+    } else if (gGooseMood == GOOSE_IDLE) {
+      src = PourArt::body+y*width;
+    } else {
+      const int sy=y-3;
+      if (sy<0 || sy>=GOOSE_H) continue;
+      src=classic+sy*GOOSE_W;
+      left=5;
+      width=GOOSE_W;
+    }
+    for (int x=0; x<width; ++x) {
+      uint16_t pixel=src[x];
+      if (gGooseMood==GOOSE_IDLE && blink && x>=48 && x<=61 && y>=16 && y<=29)
+        pixel=(y==23 && x>=50 && x<=60) ? gBG : 0xef3b;
+      if (pixel!=GOOSE_KEY) line[left+x]=pixel;
+    }
+  }
+  if (gGooseMood==GOOSE_IDLE) gmDrawWing(*gmGoose, GM_EX, GM_EY);
+  tft.drawRGBBitmap(GM_EX,GM_EY,buffer,GM_EW,GM_EH);
+}
+
+static void gmSetGooseMood(GooseMood mood) {
+  gGooseMood = mood;
+  gGooseSince = gGooseFrameAt = gWingAt = millis();
+  gmDrawGoose(0);
+}
+
+static void gmAnimateGoose(unsigned long now) {
+  if (gGooseMood!=GOOSE_IDLE) {
+    const unsigned long elapsed=now-gGooseSince;
+    if (gmReactionRows(elapsed)!=gmReactionRows(gGooseFrameAt-gGooseSince)) {
+      gGooseFrameAt=now;
+      gmDrawGoose(elapsed);
+    }
+    return;
+  }
+  const unsigned long dt = now - gWingAt;
+  gWingAt = now;
+  gWingLevel += (gTarget-gWingLevel)*(1-expf(-0.012f*dt));
+  const int row = gmLevelRow(gWingLevel);
+  const bool wasBlink = (gGooseFrameAt-gGooseSince)%3200 >= 3070;
+  const bool blink = (now-gGooseSince)%3200 >= 3070;
+  if (row != gWingRow || wasBlink != blink) {
+    gWingRow = row;
+    gGooseFrameAt = now;
+    gmDrawGoose(now - gGooseSince);
+  }
+}
+
+static void gmCounterText(const char* text, int y, uint8_t size = 1) {
+  tft.setTextSize(size);
+  tft.setTextColor(gBG);
+  tft.setCursor((BAR_W - (int)strlen(text) * 6 * size) / 2, y);
+  tft.print(text);
 }
 
 static void gmHud() {
-  tft.fillRect(0, 0, 320, 24, gBG);
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_WHITE, gBG);
-  tft.setCursor(6, 4);
-  tft.print("Time ");
-  tft.print(gSecs);
-  tft.setTextColor(ILI9341_YELLOW, gBG);
-  tft.setCursor(170, 4);
-  tft.print("Money $");
-  tft.print(gMoney);
+  PourTimeClock::draw(tft, gSecs);
+  tft.fillRect(32, 121, 18, 12, gGlassHi);
+  tft.setTextSize(1); tft.setTextColor(gBG, gGlassHi);
+  tft.setCursor(33, 123); tft.print(gMoney);
 }
 
-static void gmPattern(const char* const* pat, int rows, int cols, int x, int y, uint16_t c) {
-  for (int r = 0; r < rows; r++) {
-    for (int q = 0; q < cols; q++) {
-      if (pat[r][q] == 'X') gmWolf->fillRect(x + q * 2, y + r * 2, 2, 2, c);
-    }
-  }
+// Preserve the 100x160 simulation coordinates; scale only the rendering.
+static int gmWaterY(float modelY) {
+  return GM_TOP + gmLevelRow(W_CH-3-modelY);
 }
-
-// mood: 0 смущён, 1 радость, 2 злость, 3 ждёт (без эффектов)
-static void gmDrawWolf(int mood, int t) {
-  int ox = 0, oy = 20;
-  if (mood == 1) oy -= (int)(fabsf(sinf(t * 0.45f)) * 14);
-  else if (mood == 2) ox += (int)(sinf(t * 1.8f) * 4);
-  else oy += (int)(sinf(t * 0.4f) * 2);
-  ox &= ~1;
-  oy &= ~1;
-
-  gmWolf->fillScreen(gBG);
-  gmWolf->fillRoundRect(26, 146, 76, 8, 4, gShadow);
-  for (int y = 0; y < WOLF_H; y++) {
-    for (int x = 0; x < WOLF_W; x++) {
-      uint16_t c = pgm_read_word(&wolfImg[y * WOLF_W + x]);
-      if (c != WOLF_KEY) gmWolf->fillRect(ox + x * 2, oy + y * 2, 2, 2, c);
-    }
-  }
-
-  if (mood == 1 && t > 0) {
-    gmPattern(GM_HEART, 6, 7, 8, (40 - (t * 2) % 26) & ~1, ILI9341_PINK);
-    gmPattern(GM_HEART, 6, 7, 106, (60 - (t * 2 + 10) % 26) & ~1, ILI9341_PINK);
-  } else if (mood == 2 && t > 0 && (t / 3) % 2 == 0) {
-    gmWolf->fillRect(108, 14, 6, 16, ILI9341_RED);
-    gmWolf->fillRect(108, 34, 6, 6, ILI9341_RED);
-  } else if (mood == 0 && t > 0) {
-    gmPattern(GM_DROP, 5, 5, 104, 20, ILI9341_CYAN);
-  }
-
-  tft.drawRGBBitmap(gmWolfX, gmWolfY, gmWolf->getBuffer(), GM_WW, GM_WH);
+static bool gmInside(int x,int y) {
+  if (y<GM_TOP || y>GM_BOTTOM) return false;
+  int row=y-GM_TOP;
+  return x>=GM_MUG_X+PourArt::left[row] && x<=GM_MUG_X+PourArt::right[row];
 }
+static void gmParticle(int x,int y,uint16_t c) {
+  if (gmInside(x,y)) gmGlass->getBuffer()[(y-GM_GY)*GM_CW+x-GM_GX] = c;
+}
+static int gmWaterX(float x) { return GM_MUG_X+6+lroundf(x*29/(W_CW-1)); }
 
 static void gmDrawGlass(bool streaming, int sx) {
-  gmGlass->fillScreen(gBG);
-
-  int ys[W_N];
-  int yMax = 0;
-  for (int i = 0; i < W_N; i++) {
-    ys[i] = ((int)wSurf(i)) & ~1;
-    if (ys[i] > yMax) yMax = ys[i];
-  }
-  const int bottom = W_CH - 4;
-  if (wLevel >= 1.0f) {
-    int bodyTop = (yMax < bottom) ? yMax : bottom;
-    gmGlass->fillRect(W_X0, bodyTop, W_N * W_COL, bottom - bodyTop, gWater);
-    for (int i = 0; i < W_N; i++) {
-      int x = W_X0 + i * W_COL;
-      if (bodyTop > ys[i]) gmGlass->fillRect(x, ys[i], W_COL, bodyTop - ys[i], gWater);
-      gmGlass->fillRect(x, ys[i], W_COL, 2, gTop);
+  uint16_t *buffer=gmGlass->getBuffer();
+  for (int y=0; y<GM_CH; ++y)
+    memcpy(buffer+y*GM_CW,barScene+(GM_GY-BAR_Y+y)*BAR_W+GM_GX,GM_CW*sizeof(uint16_t));
+  if (wLevel>0) {
+    for (int x=GM_MUG_X+6; x<=GM_MUG_X+35; ++x) {
+      const float surface=wSurf(wCol((x-GM_MUG_X-6)*(W_CW-1)/29));
+      const int top=gmWaterY(surface);
+      const int foamTop=gmWaterY(surface-gFoamHeight);
+      for (int y=foamTop; y<top; ++y) {
+        const bool bubble=(x*3+y*7)%19==0;
+        gmParticle(x,y,(bubble || y==top-1) ? gTop : gBub);
+      }
+      for (int y=top; y<=GM_BOTTOM; ++y)
+        gmParticle(x,y,y==top ? gTop : y>GM_BOTTOM-5 ? gDeep : gWater);
     }
-    int deepTop = (bodyTop > bottom - 24) ? bodyTop : bottom - 24;
-    if (bottom > deepTop) gmGlass->fillRect(W_X0, deepTop, W_N * W_COL, bottom - deepTop, gDeep);
   }
-
   if (streaming) {
-    int sy = ((int)wSurf(wCol(sx))) & ~1;
-    int stx = (sx - 2) & ~1;
-    gmGlass->fillRect(stx, 0, 4, sy, gTop);
-    gmGlass->fillRect(stx, 0, 2, sy, gBub);
+    for (int x=226; x<=227; ++x)
+      for (int y=72; y<=gmWaterY(wSurf(wCol(sx))-gFoamHeight); ++y)
+        if (y<GM_TOP || gmInside(x,y))
+          gmGlass->drawPixel(x-GM_GX,y-GM_GY,x==226 ? gTop : gBub);
   }
-
-  for (auto &b : bubs) {
-    if (!b.on) continue;
-    int bx = ((int)b.x) & ~1, by = ((int)b.y) & ~1;
-    if (b.r <= 1) {
-      gmGlass->fillRect(bx, by, 2, 2, gBub);
-    } else {
-      gmGlass->fillRect(bx - 2, by - 2, 6, 6, gBub);
-      gmGlass->fillRect(bx, by, 2, 2, gWater);
-    }
+  for (auto &b:bubs) if (b.on && b.y>wSurf(wCol(b.x)))
+    gmParticle(gmWaterX(b.x),gmWaterY(b.y),gBub);
+  for (auto &d:drops) if (d.on) gmParticle(gmWaterX(d.x),gmWaterY(d.y),gTop);
+  for (auto &f:foams) if (f.on) gmParticle(gmWaterX(f.x),gmWaterY(wSurf(wCol(f.x))),gBub);
+  static_assert(GM_CW == 62 && GM_MUG_X >= GM_GX && GM_MUG_Y >= GM_GY &&
+                GM_MUG_X+52 <= GM_GX+GM_CW && GM_MUG_Y+64 <= GM_GY+GM_CH,
+                "Mug runs require an unclipped, unrotated canvas");
+  const int mugOrigin=(GM_MUG_Y-GM_GY)*GM_CW+GM_MUG_X-GM_GX;
+  for (const auto &run : MugRuns::runs)
+    memcpy(buffer+mugOrigin+run.destination, PourArt::mug+run.source,
+           run.width*sizeof(uint16_t));
+  const int row=gmLevelRow(gTarget);
+  const int right=GM_MUG_X+PourArt::right[row]-1;
+  for (int x=GM_MUG_X+PourArt::left[row]+1; x<=right; x+=5) {
+    gmGlass->drawFastHLine(x-GM_GX,GM_TOP+row-GM_GY,min(3,right-x+1),ILI9341_WHITE);
+    if (row < GM_BOTTOM-GM_TOP)
+      for (int k=0; k<3 && x+k<=right; ++k) gmParticle(x+k,GM_TOP+row+1,gBG);
   }
-  for (auto &d : drops) {
-    if (d.on) gmGlass->fillRect(((int)d.x) & ~1, ((int)d.y) & ~1, 2, 2, gTop);
-  }
-  for (auto &f : foams) {
-    if (f.on) gmGlass->fillRect(((int)f.x) & ~1, (((int)wSurf(wCol(f.x))) - 2) & ~1, 4, 2, ILI9341_WHITE);
-  }
-
-  // целевая линия (пунктир)
-  int ty = (W_CH - 3 - gTarget) & ~1;
-  for (int x = 4; x < W_CW - 4; x += 8) gmGlass->fillRect(x, ty, 4, 2, ILI9341_WHITE);
-
-  // стакан
-  gmGlass->fillRect(0, 20, 4, W_CH - 20, gGlassC);
-  gmGlass->fillRect(W_CW - 4, 20, 4, W_CH - 20, gGlassC);
-  gmGlass->fillRect(0, W_CH - 4, W_CW, 4, gGlassC);
-  gmGlass->fillRect(6, 28, 2, 36, gGlassHi);
-  gmGlass->fillRect(6, 68, 2, 6, gGlassHi);
-
-  tft.drawRGBBitmap(GM_GX, GM_GY, gmGlass->getBuffer(), W_CW, W_CH);
+  if (gmSpilled())
+    gmGlass->drawFastVLine(GM_MUG_X-GM_GX,GM_TOP-GM_GY,52,gTop);
+  tft.drawRGBBitmap(GM_GX,GM_GY,buffer,GM_CW,GM_CH);
 }
-  // ============ Pour Time 2 (волк + живая вода): часть B ============
-static void gmStep(bool streaming, int sx) {
-  if (streaming) {
-    wLevel = min(wLevel + 0.7f, (float)GM_MAX_LEVEL);
+
+static void gmStep(float flow, int sx) {
+  // Each unit of foam contains a quarter unit of drink. As bubbles pop,
+  // liquid rises slightly while the top of the head falls.
+  const float settlingRate = (flow > 0) ? 1.0f : 2.0f;
+  const float collapsed=min(gFoamHeight, settlingRate*(0.06f + 0.016f*gFoamHeight));
+  gFoamHeight-=collapsed;
+  wLevel+=collapsed*0.25f;
+  if (flow>0) {
+    const float poured=GM_POUR_PER_FRAME*flow;
+    const float newFoam=poured*(0.22f+0.55f*flow);
+    wLevel+=poured-0.25f*newFoam;
+    gFoamHeight+=newFoam;
     int c = wCol(sx);
-    wv[c] -= 1.2f;
+    wv[c] -= 1.2f*flow;
     if (c > 0) wv[c - 1] -= 0.6f;
     if (c < W_N - 1) wv[c + 1] -= 0.6f;
-    if (random(100) < 70) {
+    if (random(100) < 70)
       spawnDrop(sx, wSurf(c) - 2, random(-15, 16) / 10.0f, -random(20, 45) / 10.0f);
-    }
-    if (random(100) < 15) {
+    if (random(100) < 15)
       spawnBubble(sx + random(-3, 4), wSurf(c) + 6, 1 + random(2));
-    }
   }
-  if (wLevel > 25 && random(100) < 6) {
+  if (wLevel > 25 && random(100) < 6)
     spawnBubble(random(8, W_CW - 8), W_CH - 8, 1 + random(2));
+  // Overflow waits for BTN3 too. Remember the spill and discard excess
+  // liquid instead of letting the simulated volume grow without bounds.
+  if (gmSpilled()) gSpillOccurred = true;
+  const float total=gmFillHeight();
+  if (total > GM_MAX_LEVEL) {
+    const float keep=GM_MAX_LEVEL/total;
+    wLevel*=keep;
+    gFoamHeight*=keep;
   }
   wUpdateWaves(gTilt);
   wUpdateParticles();
@@ -982,51 +614,35 @@ static void gmStep(bool streaming, int sx) {
 static void gmReadTilt() {
   if (!mpuOk) return;
   sensors_event_t a, g, t;
-  mpu.getEvent(&a, &g, &t);
-  float tt = constrain(a.acceleration.x / 9.8f, -1.0f, 1.0f) * TILT_SIGN;
+  readMpu(&a, &g, &t);
+  const float tt = constrain(a.acceleration.x / 9.8f, -1.0f, 1.0f) * TILT_SIGN;
   gTilt = gTilt * 0.7f + tt * 0.3f;
 }
 
 static void gmNewCustomer() {
+  gDialStreamVisible = false;
   gTarget = random(30, 121);
+  gFoamHeight = 0;
+  gSpillOccurred = false;
   wReset();
   wLevel = 0;
-  gPouring = 0;
-  gMood = 3;
-  gT = 0;
-  tft.fillRect(0, 214, 320, 26, gBG);
-  gmWolfX = GM_WX;
-  gmWolfY = GM_WY;
-  gmDrawWolf(3, 0);
-
-  // отметки целевой линии по бокам стакана
-  tft.fillRect(GM_GX - 22, GM_GY, 22, W_CH, gBG);
-  tft.fillRect(GM_GX + W_CW, GM_GY, 22, W_CH, gBG);
-  int ty = GM_GY + ((W_CH - 3 - gTarget) & ~1);
-  tft.fillTriangle(GM_GX - 18, ty - 6, GM_GX - 18, ty + 7, GM_GX - 4, ty + 1, ILI9341_WHITE);
-  tft.fillTriangle(GM_GX + W_CW + 18, ty - 6, GM_GX + W_CW + 18, ty + 7, GM_GX + W_CW + 4, ty + 1, ILI9341_WHITE);
+  // Clear the previous customer's result using the original wood grain.
+  gmRestoreScene(171,16);
+  gmDrawGlass(false, 0);
+  gmSetGooseMood(GOOSE_IDLE);
 }
 
 static void gmTitle() {
-  tft.fillScreen(gBG);
-  tft.setTextSize(3);
-  tft.setTextColor(ILI9341_YELLOW, gBG);
-  tft.setCursor(79, 8);
-  tft.print("POUR TIME");
-  gmWolfX = 16;
-  gmWolfY = 52;
-  gmDrawWolf(3, 0);
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_WHITE, gBG);
-  tft.setCursor(160, 70);  tft.print("Turn: pour");
-  tft.setCursor(160, 96);  tft.print("Press: serve");
-  tft.setCursor(160, 122); tft.print("Hit the line");
-  tft.setTextColor(ILI9341_DARKGREY, gBG);
-  tft.setCursor(160, 148); tft.print("Btn1: menu");
-  tft.setTextColor(ILI9341_CYAN, gBG);
-  tft.setCursor(160, 178); tft.print("Best $");
-  tft.print(gBest);
-  tft.setCursor(46, 216);  tft.print("Press knob to start");
+  gmScene();
+  wReset(); wLevel = 0; gFoamHeight = 0; gTarget = 70;
+  gSpillOccurred = false;
+  gWingLevel=gTarget; gWingRow=gmLevelRow(gTarget); gWingAt=millis();
+  PourTimeClock::draw(tft, GM_ROUND_MS/1000);
+  gmDrawGlass(false, 0);
+  gmSetGooseMood(GOOSE_IDLE);
+  gmCounterText("POUR TIME", 166, 2);
+  gmCounterText("TURN TO POUR  /  BTN3 TO SERVE", 188);
+  gmCounterText("BTN3 TO START", 201);
   gmState = GM_TITLE;
 }
 
@@ -1035,208 +651,184 @@ static void gmOver() {
     gBest = gMoney;
     prefs.putUInt("best", gBest);
   }
-  tft.fillScreen(gBG);
-  tft.setTextSize(3);
-  tft.setTextColor(ILI9341_RED, gBG);
-  tft.setCursor(160, 40);
-  tft.print("TIME UP!");
-  tft.setTextSize(2);
-  tft.setTextColor(ILI9341_WHITE, gBG);
-  tft.setCursor(160, 96);  tft.print("Money $");
-  tft.print(gMoney);
-  tft.setTextColor(ILI9341_CYAN, gBG);
-  tft.setCursor(160, 126); tft.print("Best $");
-  tft.print(gBest);
-  tft.setTextColor(ILI9341_WHITE, gBG);
-  tft.setCursor(160, 170); tft.print("Press knob");
-  tft.setCursor(160, 190); tft.print("to play");
-  gmWolfX = 16;
-  gmWolfY = 52;
-  gMood = (gMoney >= 15) ? 1 : 0;
-  gT = 1;
-  gmDrawWolf(gMood, gT);
+  gSecs = 0;
+  gmRestoreScene(160,64); // Keep the bar visible during the transition.
+  gmHud();
+  gmDrawGlass(false, 0);
+  tft.setTextSize(2); tft.setTextColor(gBG);
+  tft.setCursor(112, 170); tft.print("TIME UP!");
+  tft.setTextSize(1); tft.setCursor(124, 194);
+  tft.print("Best $"); tft.print(gBest);
+  gmCounterText("BTN3 TO PLAY AGAIN", 207);
+  gmSetGooseMood(gMoney >= 15 ? GOOSE_DELIGHTED :
+                 (gMoney > 0 ? GOOSE_HAPPY : GOOSE_SAD));
   gOverAt = millis();
-  gAnimAt = gOverAt;
   gmState = GM_OVER;
-  tone(BUZZER, 330, 300);
+  gameTone(BUZZER, 330, 300);
 }
 
 static void gmServe() {
   float s = 0;
   for (int i = 18; i < 28; i++) s += wh[i];
-  int lvl = (int)(wLevel + s / 10.0f);
-  int err = abs(lvl - gTarget);
-  bool spill = wLevel >= GM_MAX_LEVEL - 1;
-  int tip = 0, mood = 2;
+  const int lvl = lroundf(gmFillHeight() + s / 10.0f);
+  const int err = abs(lvl - gTarget);
+  const bool spill = gSpillOccurred || gmSpilled();
+  int tip = 0;
+  GooseMood mood = GOOSE_ANGRY;
   const char* msg = "TOO MUCH";
-  uint16_t col = ILI9341_RED;
-
   if (spill) {
+    mood = GOOSE_OVERFLOW;
     msg = "SPILLED!";
   } else if (err <= 3) {
-    tip = 5; mood = 1; msg = "PERFECT +$5"; col = ILI9341_GREEN;
+    mood = GOOSE_THUMBS_UP;
+    tip = 5; msg = "PERFECT +$5";
   } else if (err <= 8) {
-    tip = 3; mood = 1; msg = "GOOD +$3"; col = ILI9341_GREEN;
+    mood = GOOSE_HAPPY;
+    tip = 3; msg = "GOOD +$3";
   } else if (err <= 16) {
-    tip = 1; mood = 0; msg = "OK +$1"; col = ILI9341_YELLOW;
+    mood = GOOSE_HAPPY;
+    tip = 1; msg = "OK +$1";
   } else if (lvl < gTarget) {
-    mood = 0; msg = "TOO LITTLE";
+    mood = GOOSE_CHEEK_TEAR;
+    msg = "TOO LITTLE";
   }
-
   gMoney += tip;
-  gMood = mood;
-  gT = 0;
-  gmWolfX = GM_WX;
-  gmWolfY = GM_WY;
-  gmDrawWolf(mood, 0);
-  tft.fillRect(0, 214, 320, 26, gBG);
-  tft.setTextSize(2);
-  tft.setTextColor(col, gBG);
-  tft.setCursor(10, 218);
-  tft.print(msg);
+  gmDrawGlass(false, 0);
+  strncpy(gResultMessage,msg,sizeof(gResultMessage)-1);
+  gmCounterText(msg, 171, 2);
   gmHud();
-
-  if (tip >= 5) tone(BUZZER, 784, 80);
-  else if (tip > 0) tone(BUZZER, 659, 100);
-  else tone(BUZZER, 200, 250);
-
+  gmSetGooseMood(mood);
+  if (tip >= 5) gameTone(BUZZER, 784, 80);
+  else if (tip > 0) gameTone(BUZZER, 659, 100);
+  else gameTone(BUZZER, 200, 250);
   gResultAt = millis();
-  gAnimAt = gResultAt;
   gmState = GM_RESULT;
 }
 
 static void gmStart() {
   gMoney = 0;
   gRoundStart = millis();
-  gSecs = 60;
-  tft.fillScreen(gBG);
+  gSecs = GM_ROUND_MS/1000;
+  gTilt = 0;
+  gmRestoreScene(160,64); // Keep the bar visible during the transition.
   gmNewCustomer();
   gmHud();
   encDelta();
   gmState = GM_PLAY;
-  tone(BUZZER, 784, 100);
+  gameTone(BUZZER, 784, 100);
 }
-// ============ Pour Time 2 (волк + живая вода): часть C ============
+
+// The timer also runs while the result is displayed.
+static bool gmUpdateClock(unsigned long now) {
+  const unsigned long elapsed = now - gRoundStart;
+  if (elapsed >= GM_ROUND_MS) { gmOver(); return false; }
+  const int secs = (GM_ROUND_MS - elapsed + 999) / 1000;
+  if (secs != gSecs) { gSecs = secs; PourTimeClock::draw(tft,gSecs); }
+  return true;
+}
+
 void runGame() {
-  gmWolf = new GFXcanvas16(GM_WW, GM_WH);
-  gmGlass = new GFXcanvas16(W_CW, W_CH);
-  if (gmWolf == nullptr || gmGlass == nullptr ||
-      gmWolf->getBuffer() == nullptr || gmGlass->getBuffer() == nullptr) {
+  activeGame=1;
+  gmGlass = new GameCanvas16(GM_CW, GM_CH);
+  gmGoose = new GameCanvas16(GM_EW, GM_EH);
+  if (gmGlass == nullptr || gmGoose == nullptr ||
+      gmGlass->getBuffer() == nullptr || gmGoose->getBuffer() == nullptr) {
     tft.fillScreen(ILI9341_BLACK);
     tft.setTextSize(2);
     tft.setTextColor(ILI9341_RED);
-    tft.setCursor(20, 100);
-    tft.print("Not enough memory");
+    tft.setCursor(20, 100); tft.print("Not enough memory");
     delay(1500);
-    delete gmWolf;
     delete gmGlass;
-    gmWolf = nullptr;
+    delete gmGoose;
     gmGlass = nullptr;
+    gmGoose = nullptr;
+    activeGame=0;
     return;
   }
-
   gmInitColors();
   prefs.begin("pour", false);
   gBest = prefs.getUInt("best", 0);
-  gTilt = 0;
   gmTitle();
-  gAnimAt = millis();
-  gT = 0;
-  knobClick();
-  backClick();
-  encDelta();
-
-  unsigned long lastFrame = 0;
+  if(resumeMode==1)restorePour();
+  confirmClick(); backClick(); encDelta();
+  unsigned long lastFrame = millis();
   int frameNo = 0;
-
   while (true) {
-    unsigned long now = millis();
+    const unsigned long now = millis();
     if (now - lastFrame < 20) { delay(1); continue; }
     lastFrame = now;
     frameNo++;
-
-    bool click = knobClick();
+    const bool click = confirmClick();
     if (backClick()) break;
-
+    if ((gmState == GM_PLAY || gmState == GM_RESULT) && !gmUpdateClock(now))
+      continue;
     if (gmState == GM_TITLE) {
-      if (click) { gmStart(); continue; }
-      if (now - gAnimAt > 60) {
-        gAnimAt = now;
-        gT++;
-        gmDrawWolf(3, gT);
-      }
-
+      encDelta();
+      if (click) gmStart();
     } else if (gmState == GM_PLAY) {
-      long left = (long)GM_ROUND_MS - (long)(now - gRoundStart);
-      if (left <= 0) { gmOver(); continue; }
-      int secs = (left + 999) / 1000;
-      if (secs != gSecs) {
-        gSecs = secs;
-        gmHud();
-      }
-
-      int d = encDelta();
+      if (click) { gmServe(); continue; }
+#ifdef REAL_P4
+      const float d = Hardware::dialDelta();
+#else
+      const int d = encDelta();
+#endif
       if (d > 0) {
-        gPouring = min(gPouring + d * 5, 30);
-        tone(BUZZER, 350 + (int)wLevel * 3, 12);
+        gameTone(BUZZER, 350 + (int)wLevel * 3, 12);
       } else if (d < 0) {
-        wLevel = max(0.0f, wLevel + d * 3.0f);
+        const float remaining=max(0.0f, wLevel + d * 3.0f);
+        if (wLevel>0) gFoamHeight*=remaining/wLevel;
+        wLevel=remaining;
       }
-      if (digitalRead(BTN2) == LOW) gPouring = max(gPouring, 2);
+#ifdef REAL_P4
+      const float buttonFlow=0; // B is Back; AS5600 controls continuous pouring.
+#else
+      const float buttonFlow=digitalRead(BTN2)==LOW ? 1.0f : 0.0f;
+#endif
+      // No queued frames: only encoder movement in this frame adds liquid.
+      const float dialFlow=d>0 ? min(float(d), 6.0f) : 0.0f;
+      const float flow=max(dialFlow,buttonFlow);
       if (frameNo % 2 == 0) gmReadTilt();
-
-      bool streaming = gPouring > 0;
-      if (streaming) gPouring--;
-      int sx = W_CW / 2 + (int)(sinf(frameNo * 0.3f) * 1.5f);
-      gmStep(streaming, sx);
+      if (d > 0) { gLastDialAt = now; gDialStreamVisible = true; }
+      if (d < 0 || now - gLastDialAt >= GM_STREAM_GAP_MS)
+        gDialStreamVisible = false;
+      const bool streaming = buttonFlow > 0 || gDialStreamVisible;
+      const int sx = W_CW / 2 + (int)(sinf(frameNo * 0.3f) * 1.5f);
+      gmStep(flow, sx);
+      gmAnimateGoose(now);
       gmDrawGlass(streaming, sx);
-
-      if (click || wLevel >= GM_MAX_LEVEL - 1) gmServe();
-
     } else if (gmState == GM_RESULT) {
+      encDelta();
       gmStep(false, 0);
+      gmAnimateGoose(now);
       gmDrawGlass(false, 0);
-      if (now - gAnimAt > 45) {
-        gAnimAt = now;
-        gT++;
-        gmDrawWolf(gMood, gT);
+      if (now - gResultAt >= 1200) {
+        gmNewCustomer();
+        gmState = GM_PLAY;
       }
-      if (now - gResultAt > 1200) {
-        if ((long)GM_ROUND_MS - (long)(now - gRoundStart) <= 0) {
-          gmOver();
-        } else {
-          gmNewCustomer();
-          encDelta();
-          gmState = GM_PLAY;
-        }
-      }
-
     } else if (gmState == GM_OVER) {
-      if (now - gAnimAt > 60) {
-        gAnimAt = now;
-        gT++;
-        gmDrawWolf(gMood, gT);
-      }
+      encDelta();
       if (click && now - gOverAt > 600) gmStart();
     }
   }
-
-  delete gmWolf;
   delete gmGlass;
-  gmWolf = nullptr;
+  delete gmGoose;
   gmGlass = nullptr;
+  gmGoose = nullptr;
   prefs.end();
-  noTone(BUZZER);
+  gameNoTone(BUZZER);
+  activeGame=0;
 }
 
 // ============ Главный экран: часть A (данные, иконки, нижняя панель) ============
+static const char* const HM_HEART[6] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
+static const char* const HM_DROP[5] = {"..X..", ".XXX.", "XXXXX", "XXXXX", ".XXX."};
 static const int HM_WX = 80, HM_WY = 0;       // холст с волком на экране
 static const int HM_CW = 160, HM_CH = 180;    // размер холста волка
 static const int HM_BAR_Y = 184;              // верх нижней панели с иконками
 static const int HM_LOW = 25;                 // ниже этого значения на иконке появляется "!"
 static const char* const HM_LABELS[5] = {"FEED", "GAMES", "SLEEP", "STATS", "SETUP"};
 
-static GFXcanvas16* hmCv = nullptr;
+static GameCanvas16* hmCv = nullptr;
 static uint16_t hmBG, hmNightBG, hmSelBG, hmShadow, hmNightShadow;
 static int hmFood = 80, hmFun = 80, hmEnergy = 80;
 static int hmSel = 1;
@@ -1263,11 +855,12 @@ static void hmLoad() {
 }
 
 static void hmSave() {
-  prefs.begin("pet", false);
-  prefs.putUChar("food", hmFood);
-  prefs.putUChar("fun", hmFun);
-  prefs.putUChar("nrg", hmEnergy);
-  prefs.end();
+  Preferences petStore;
+  petStore.begin("pet", false);
+  petStore.putUChar("food", hmFood);
+  petStore.putUChar("fun", hmFun);
+  petStore.putUChar("nrg", hmEnergy);
+  petStore.end();
 }
 
 // ---------- иконки 32x32 ----------
@@ -1394,8 +987,8 @@ static void hmDrawWolf(int mode, int t) {
       hmCv->fillCircle(88, by + 7, 3, cream);
     }
     if (t >= 10) {                                 // сердечки
-      hmPattern(GM_HEART, 6, 7, 8, (60 - (t * 2) % 36) & ~1, ILI9341_PINK);
-      hmPattern(GM_HEART, 6, 7, 138, (84 - (t * 2 + 14) % 36) & ~1, ILI9341_PINK);
+      hmPattern(HM_HEART, 6, 7, 8, (60 - (t * 2) % 36) & ~1, ILI9341_PINK);
+      hmPattern(HM_HEART, 6, 7, 138, (84 - (t * 2 + 14) % 36) & ~1, ILI9341_PINK);
     }
   } else if (mode == 2) {                          // "Z-z-z"
     hmCv->setTextColor(ILI9341_WHITE);
@@ -1406,7 +999,7 @@ static void hmDrawWolf(int mode, int t) {
     hmCv->setCursor(136, 22 - ((t + 8) % 16));
     hmCv->print("z");
   } else if (mode == 3) {                          // капелька пота
-    hmPattern(GM_DROP, 5, 5, 128, 50, ILI9341_CYAN);
+    hmPattern(HM_DROP, 5, 5, 128, 50, ILI9341_CYAN);
   }
 
   tft.drawRGBBitmap(HM_WX, HM_WY, hmCv->getBuffer(), HM_CW, HM_CH);
@@ -1448,9 +1041,9 @@ static int hmPick(const char* title, const char* const* names, int n) {
   tft.setTextSize(1);
   tft.setTextColor(ILI9341_DARKGREY, hmBG);
   tft.setCursor(40, 224);
-  tft.print("Turn: choose   Press: ok   Btn1: back");
+  tft.print("Turn: choose   Btn3: OK   Btn1: back");
 
-  knobClick();
+  confirmClick();
   backClick();
   encDelta();
   unsigned long lastMove = 0;
@@ -1463,12 +1056,12 @@ static int hmPick(const char* title, const char* const* names, int n) {
       sel = (sel + (d > 0 ? 1 : n - 1)) % n;
       hmPickRow(names, old, sel);
       hmPickRow(names, sel, sel);
-      tone(BUZZER, 660, 15);
+      gameTone(BUZZER, 660, 15);
     }
-    bool k = knobClick();
+    bool k = confirmClick();
     bool b = backClick();
     if (b) return -1;
-    if (k) { tone(BUZZER, 1047, 60); return sel; }
+    if (k) { gameTone(BUZZER, 1047, 60); return sel; }
   }
 }
 
@@ -1495,12 +1088,12 @@ static void hmStats() {
   tft.setTextSize(1);
   tft.setTextColor(ILI9341_DARKGREY, hmBG);
   tft.setCursor(96, 224);
-  tft.print("Press or Btn1: back");
-  knobClick();
+  tft.print("Btn3 or Btn1: back");
+  confirmClick();
   backClick();
   while (true) {
     delay(20);
-    bool k = knobClick();
+    bool k = confirmClick();
     bool b = backClick();
     if (k || b) break;
   }
@@ -1513,9 +1106,9 @@ static void hmEat() {
   hmSave();
   for (int t = 0; t <= 30; t++) {
     hmDrawWolf(1, t);
-    if (t == 8) tone(BUZZER, 523, 60);
-    if (t == 14) tone(BUZZER, 659, 60);
-    if (t == 20) tone(BUZZER, 784, 120);
+    if (t == 8) gameTone(BUZZER, 523, 60);
+    if (t == 14) gameTone(BUZZER, 659, 60);
+    if (t == 20) gameTone(BUZZER, 784, 120);
     delay(60);
   }
 }
@@ -1526,8 +1119,8 @@ static void hmSleep() {
   tft.setTextSize(1);
   tft.setTextColor(tft.color565(110, 120, 150), hmNightBG);
   tft.setCursor(112, 224);
-  tft.print("Press to wake up");
-  knobClick();
+  tft.print("Btn3 to wake up");
+  confirmClick();
   backClick();
   unsigned long tEnergy = millis();
   int t = 0;
@@ -1539,16 +1132,24 @@ static void hmSleep() {
       tEnergy = millis();
       if (hmEnergy < 100) hmEnergy++;
     }
-    bool k = knobClick();
+    bool k = confirmClick();
     bool b = backClick();
     if (k || b) break;
   }
   hmSave();
-  tone(BUZZER, 784, 80);
+  gameTone(BUZZER, 784, 80);
 }
 // ============ Главный экран: часть C (запуск) ============
+#include "flappy_game.h"
+
+#include "midnight_game.h"
+#include "night_game.h"
+#include "games_menu.h"
+
 void runHome() {
-  hmCv = new GFXcanvas16(HM_CW, HM_CH);
+  if(resumeMode){hmLoad();if(resumeMode==1)runGame();else if(resumeMode==2)runFlappyCato();else if(resumeMode==3)runMidnight();resumeMode=0;}
+  activeGame=0;
+  hmCv = new GameCanvas16(HM_CW, HM_CH);
   if (hmCv == nullptr || hmCv->getBuffer() == nullptr) {
     tft.fillScreen(ILI9341_BLACK);
     tft.setTextSize(2);
@@ -1565,7 +1166,7 @@ void runHome() {
   hmLoad();
   hmMask = hmLowMask();
   hmRedrawAll();
-  knobClick();
+  confirmClick();
   backClick();
   encDelta();
 
@@ -1585,20 +1186,25 @@ void runHome() {
       hmSel = (hmSel + (d > 0 ? 1 : 4)) % 5;
       hmCell(old);
       hmCell(hmSel);
-      tone(BUZZER, 660, 15);
+      gameTone(BUZZER, 660, 15);
     }
     backClick();
 
-    // нажатие на ручку: запускаем выбранное
-    if (knobClick()) {
-      tone(BUZZER, 1047, 60);
+    // кнопка 3: запускаем выбранное
+    if (confirmClick()) {
+      gameTone(BUZZER, 1047, 60);
       if (hmSel == 0) {
         hmEat();
       } else if (hmSel == 1) {
-        const char* names[2] = {"Pour Time", "Water demo"};
-        int r = hmPick("GAMES", names, 2);
-        if (r == 0) { runGame(); hmFun = min(100, hmFun + 10); hmSave(); }
-        else if (r == 1) { runWater(); }
+        delete hmCv;
+        hmCv=nullptr;
+        runGamesMenu();
+        hmCv=new GameCanvas16(HM_CW,HM_CH);
+        if(!hmCv || !hmCv->getBuffer()){
+          delete hmCv;
+          hmCv=nullptr;
+          return;
+        }
       } else if (hmSel == 2) {
         hmSleep();
       } else if (hmSel == 3) {
@@ -1611,7 +1217,7 @@ void runHome() {
       }
       hmMask = hmLowMask();
       hmRedrawAll();
-      knobClick();
+      confirmClick();
       backClick();
       encDelta();
       lastAnim = millis();
@@ -1646,3 +1252,7 @@ void runHome() {
 void loop() {
   runHome();
 }
+
+#undef delay
+#undef millis
+#include "system_runtime.h"

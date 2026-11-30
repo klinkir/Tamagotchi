@@ -3,47 +3,322 @@
   "author": "tamagotchi",
   "editor": "wokwi",
   "parts": [
-    { "type": "board-esp32-s3-devkitc-1", "id": "esp", "top": 0, "left": 0, "attrs": { "flashSize": "8" } },
-    { "type": "wokwi-pushbutton", "id": "btn1", "top": 20, "left": -180, "attrs": { "color": "green", "xray": "1" } },
-    { "type": "wokwi-pushbutton", "id": "btn2", "top": 90, "left": -180, "attrs": { "color": "green", "xray": "1" } },
-    { "type": "wokwi-pushbutton", "id": "btn3", "top": 160, "left": -180, "attrs": { "color": "green", "xray": "1" } },
-    { "type": "wokwi-mpu6050", "id": "imu1", "top": -150, "left": 120, "attrs": {} },
-    { "type": "wokwi-buzzer", "id": "bz1", "top": -170, "left": -60, "attrs": { "volume": "0.1" } },
-    { "type": "wokwi-ili9341", "id": "lcd1", "top": 20, "left": 340, "rotate": 90, "attrs": {} },
-    { "type": "wokwi-ky-040", "id": "encoder1", "top": 330, "left": 0, "attrs": {} }
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {
+        "flashSize": "8"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn1",
+      "top": 20,
+      "left": -180,
+      "attrs": {
+        "color": "green",
+        "xray": "1"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn2",
+      "top": 90,
+      "left": -180,
+      "attrs": {
+        "color": "green",
+        "xray": "1"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn3",
+      "top": 160,
+      "left": -180,
+      "attrs": {
+        "color": "green",
+        "xray": "1"
+      }
+    },
+    {
+      "type": "wokwi-mpu6050",
+      "id": "imu1",
+      "top": -150,
+      "left": 120,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": -170,
+      "left": -60,
+      "attrs": {
+        "volume": "0.1"
+      }
+    },
+    {
+      "type": "wokwi-ili9341",
+      "id": "lcd1",
+      "top": 20,
+      "left": 340,
+      "rotate": 90,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-ky-040",
+      "id": "encoder1",
+      "top": 330,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "top": 250,
+      "attrs": {
+        "label": "up",
+        "color": "blue"
+      },
+      "type": "wokwi-pushbutton",
+      "id": "dpad_up",
+      "left": -180
+    },
+    {
+      "top": 315,
+      "attrs": {
+        "label": "down",
+        "color": "blue"
+      },
+      "type": "wokwi-pushbutton",
+      "id": "dpad_down",
+      "left": -180
+    },
+    {
+      "top": 380,
+      "attrs": {
+        "label": "left",
+        "color": "blue"
+      },
+      "type": "wokwi-pushbutton",
+      "id": "dpad_left",
+      "left": -180
+    },
+    {
+      "top": 445,
+      "attrs": {
+        "label": "right",
+        "color": "blue"
+      },
+      "type": "wokwi-pushbutton",
+      "id": "dpad_right",
+      "left": -180
+    }
   ],
   "connections": [
-    [ "esp:TX", "$serialMonitor:RX", "", [] ],
-    [ "esp:RX", "$serialMonitor:TX", "", [] ],
-
-    [ "esp:3V3.1", "lcd1:VCC", "red", [] ],
-    [ "esp:GND.1", "lcd1:GND", "black", [] ],
-    [ "esp:10", "lcd1:CS", "green", [] ],
-    [ "esp:14", "lcd1:D/C", "green", [] ],
-    [ "esp:11", "lcd1:MOSI", "green", [] ],
-    [ "esp:12", "lcd1:SCK", "green", [] ],
-    [ "esp:3V3.1", "lcd1:LED", "red", [] ],
-
-    [ "esp:3V3.2", "imu1:VCC", "red", [] ],
-    [ "esp:GND.1", "imu1:GND", "black", [] ],
-    [ "esp:9", "imu1:SCL", "green", [] ],
-    [ "esp:8", "imu1:SDA", "green", [] ],
-
-    [ "esp:3V3.2", "encoder1:VCC", "red", [] ],
-    [ "esp:GND.1", "encoder1:GND", "black", [] ],
-    [ "esp:4", "encoder1:CLK", "green", [] ],
-    [ "esp:5", "encoder1:DT", "green", [] ],
-    [ "esp:6", "encoder1:SW", "green", [] ],
-
-    [ "esp:16", "btn1:1.r", "green", [] ],
-    [ "esp:GND.1", "btn1:2.r", "black", [] ],
-    [ "esp:17", "btn2:1.r", "green", [] ],
-    [ "esp:GND.1", "btn2:2.r", "black", [] ],
-    [ "esp:18", "btn3:1.r", "green", [] ],
-    [ "esp:GND.1", "btn3:2.r", "black", [] ],
-
-    [ "esp:7", "bz1:2", "green", [] ],
-    [ "esp:GND.1", "bz1:1", "black", [] ]
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "esp:3V3.1",
+      "lcd1:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "lcd1:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:10",
+      "lcd1:CS",
+      "green",
+      []
+    ],
+    [
+      "esp:14",
+      "lcd1:D/C",
+      "green",
+      []
+    ],
+    [
+      "esp:11",
+      "lcd1:MOSI",
+      "green",
+      []
+    ],
+    [
+      "esp:12",
+      "lcd1:SCK",
+      "green",
+      []
+    ],
+    [
+      "esp:3V3.1",
+      "lcd1:LED",
+      "red",
+      []
+    ],
+    [
+      "esp:3V3.2",
+      "imu1:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "imu1:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:9",
+      "imu1:SCL",
+      "green",
+      []
+    ],
+    [
+      "esp:8",
+      "imu1:SDA",
+      "green",
+      []
+    ],
+    [
+      "esp:3V3.2",
+      "encoder1:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "encoder1:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:4",
+      "encoder1:CLK",
+      "green",
+      []
+    ],
+    [
+      "esp:5",
+      "encoder1:DT",
+      "green",
+      []
+    ],
+    [
+      "esp:6",
+      "encoder1:SW",
+      "green",
+      []
+    ],
+    [
+      "esp:16",
+      "btn1:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "btn1:2.r",
+      "black",
+      []
+    ],
+    [
+      "esp:17",
+      "btn2:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "btn2:2.r",
+      "black",
+      []
+    ],
+    [
+      "esp:18",
+      "btn3:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "btn3:2.r",
+      "black",
+      []
+    ],
+    [
+      "esp:7",
+      "bz1:2",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "bz1:1",
+      "black",
+      []
+    ],
+    [
+      "esp:35",
+      "dpad_up:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "dpad_up:2.r",
+      "black",
+      []
+    ],
+    [
+      "esp:36",
+      "dpad_down:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "dpad_down:2.r",
+      "black",
+      []
+    ],
+    [
+      "esp:37",
+      "dpad_left:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "dpad_left:2.r",
+      "black",
+      []
+    ],
+    [
+      "esp:38",
+      "dpad_right:1.r",
+      "green",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "dpad_right:2.r",
+      "black",
+      []
+    ]
   ],
   "dependencies": {}
 }
