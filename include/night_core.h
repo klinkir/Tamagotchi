@@ -20,29 +20,35 @@ struct Visit {
  bool dirty=false, wasClean=true, correct=false, served=false, plate=false;
  bool greeting=false, mutter=false, refusal=false, knock=true;
  uint8_t sumA=0, sumB=0;
- bool minus=false, answered=false, answerOk=false;
+ bool minus=false, answered=false, answerOk=false, tensDigit=false;
  int guess=0;
  uint32_t calculatorAge=0, answerAge=0;
  bool accountant()const{return inShift==accountantTurn;}
  int answer()const{return minus?sumA-sumB:sumA+sumB;}
  // The sum depends only on saved progress, so a reloaded game shows the same one.
  void problem(){
-   uint32_t h=id*2654435761u^shift*40503u^visits*2246822519u;
-   h^=h>>15;h*=0x2c1b3c6du;h^=h>>12;h*=0x297a2d39u;h^=h>>15;
+   uint32_t h=(id+25u*shift+150u*visits)*0x9e3779b9u+0x7f4a7c15u;
+   h^=h>>16;h*=0x85ebca6bu;h^=h>>13;h*=0xc2b2ae35u;h^=h>>16;
    const int limit=shift<2?20:50;
    minus=h&1;
    if(minus){sumA=2+(h>>1)%(limit-1);sumB=1+(h>>9)%(sumA-1);}
    else{sumA=1+(h>>1)%(limit-1);sumB=1+(h>>9)%(limit-sumA);}
-   guess=0;answered=answerOk=false;calculatorAge=answerAge=0;
+   guess=0;answered=answerOk=tensDigit=false;calculatorAge=answerAge=0;
  }
  bool calculatorReady()const{
    return accountant()&&phase==Door&&inspected&&!answered&&calculatorAge>=calculatorPushDuration;
  }
- void dial(int step){
-   if(!calculatorReady()||!step)return;
-   guess+=step;
-   if(guess<0)guess=0;
-   if(guess>99)guess=99;
+ // D-pad on the calculator: left and right pick the tens or units digit, up and down change it.
+ // dy follows the pad: -1 is up.
+ void press(int dx,int dy){
+   if(!calculatorReady())return;
+   if(dx<0)tensDigit=true;
+   if(dx>0)tensDigit=false;
+   if(!dy)return;
+   int tens=guess/10,units=guess%10;
+   int& digit=tensDigit?tens:units;
+   digit=(digit-dy+10)%10;
+   guess=tens*10+units;
  }
  void submit(){
    if(!calculatorReady())return;

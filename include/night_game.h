@@ -130,7 +130,7 @@ static void runNightVisitors(){
  uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0;
  face.reset(v.id,last);
  NightWindow::Motion camera,shutterDisplay,look,tilt;
- int gazeX=0,gazeY=0;
+ int gazeX=0,gazeY=0,heldX=0,heldY=0;
  uint32_t gazeHeld=0;
  confirmClick();backClick();encDelta();
  while(true){
@@ -143,17 +143,19 @@ static void runNightVisitors(){
   const auto controls=Hardware::snapshot();
   const int lookDirection=controls.x,tiltDirection=controls.y;
   float raw=Hardware::dialDelta();
-  // The dial swings the cover quickly, but enters the accountant's answer one by one.
-  const bool calculatorOut=v.accountant()&&v.inspected;
-  angleRemainder+=raw*(v.phase==Door&&!calculatorOut?8:1);
+  angleRemainder+=raw*(v.phase==Door?8:1);
   int d=int(angleRemainder);angleRemainder-=d;
 #else
   bool held=digitalRead(BTN2)==LOW,zoom=held&&!zoomHeld;zoomHeld=held;
   const int lookDirection=int(digitalRead(DPAD_RIGHT)==LOW)-int(digitalRead(DPAD_LEFT)==LOW);
   const int tiltDirection=int(digitalRead(DPAD_DOWN)==LOW)-int(digitalRead(DPAD_UP)==LOW);
-  const bool calculatorOut=v.accountant()&&v.inspected;
-  int d=encDelta();if(v.phase==Door&&!calculatorOut)d*=8;
+  int d=encDelta();if(v.phase==Door)d*=8;
 #endif
+  // While the accountant's calculator is in the window, the D-pad types on it (one step per
+  // press) instead of looking around. The dial still works the cover.
+  const bool calculatorOut=v.phase==Door&&v.accountant()&&v.inspected;
+  const int padX=lookDirection!=heldX?lookDirection:0,padY=tiltDirection!=heldY?tiltDirection:0;
+  heldX=lookDirection;heldY=tiltDirection;
   bool eligible=(guestArt(v).tags&(1<<v.shift))!=0;
   if(paused){if(b){saveOnExit(v);break;}if(a)paused=false;}
   else if(b){paused=true;gameNoTone(BUZZER);face.stopVoice();}
@@ -163,12 +165,10 @@ static void runNightVisitors(){
    const bool wasPaid=v.paid;
    if(before==Door){
     if(calculatorOut){
-     // Once the calculator is out, the dial and A belong to it and the cover stays where it is.
-     const int guess=v.guess;
-     v.dial(d);
-     if(v.guess!=guess)gameTone(BUZZER,1760,12);
+     if(v.calculatorReady()&&(padX||padY)){v.press(padX,padY);gameTone(BUZZER,1760,12);}
      if(a&&v.calculatorReady()){v.submit();calculatorBeep(v.answerOk);}
-    }else v.window(d);
+    }
+    v.window(d);
     shutterDisplay.move(v.shutter,dt,75.0f,.15f);
     if(shutterDisplay.value<=0){shutterDisplay={};v.finishClosing(eligible);}
     else if(shutterDisplay.value>=100)shutterDisplay={100,0};
@@ -206,7 +206,7 @@ static void runNightVisitors(){
 #endif
     v.greeting=v.mutter=v.refusal=false;
    }
-   const bool canLook=v.phase==Door&&shutterDisplay.value>0;
+   const bool canLook=v.phase==Door&&shutterDisplay.value>0&&!(v.accountant()&&v.inspected);
    const int targetX=canLook?lookDirection:0,targetY=canLook?tiltDirection:0;
    if(targetX!=gazeX||targetY!=gazeY){gazeHeld=0;gazeX=targetX;gazeY=targetY;}
    const bool peeking=targetX||targetY;

@@ -306,11 +306,14 @@ int main(){
   right.window(100);assert(right.inspected&&!right.calculatorReady());
   right.submit();assert(!right.answered);
   right.update(calculatorPushDuration);assert(right.calculatorReady());
-  right.dial(sum);right.submit();assert(right.answered&&right.answerOk);
+  right.press(0,-1);assert(right.guess==1);
+  right.press(-1,0);right.press(0,1);assert(right.guess==91);
+  right.press(1,0);right.press(0,1);assert(right.guess==90);
+  right.guess=sum;right.submit();assert(right.answered&&right.answerOk);
   right.update(answerShowDuration);assert(right.phase==Entry&&right.correct);
   Visit wrong;wrong.inShift=accountantTurn;wrong.problem();
   wrong.window(100);wrong.update(calculatorPushDuration);
-  wrong.dial(wrong.answer()+1);wrong.submit();wrong.update(answerShowDuration);
+  wrong.guess=wrong.answer()+1;wrong.submit();wrong.update(answerShowDuration);
   assert(wrong.phase==Refused&&!wrong.correct);
  }
  checkLookControls();
