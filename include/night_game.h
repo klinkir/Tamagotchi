@@ -74,6 +74,7 @@ static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused
   case Choose:case Eating:case Clear:case Sweep:NightVisitScene::table(c,v);break;
   case Hall:NightVisitScene::hall(c,v);break;
   case Rest:NightVisitScene::rest(c,v);break;
+  case Report:NightVisitScene::report(c,v);break;
  }
  if(paused)NightSceneUI::pausePlate(c);
 }
@@ -86,12 +87,14 @@ static void soundKnock(){gameTone(BUZZER,160,90);}
 static void save(const Visit& v){
  Preferences p;if(!p.begin("nightvis",false))return;
  uint32_t state=uint32_t(v.id)|(uint32_t(v.shift)<<5)|(uint32_t(v.inShift)<<8)|(uint32_t(v.visits)<<11)|(uint32_t(v.money&8191)<<19);
- p.putUInt("progress",state);p.end();
+ p.putUInt("progress",state);
+ p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16));p.end();
 }
 static void load(Visit& v){
  Preferences p;
  if(p.begin("nightvis",true)){
-  uint32_t s=p.getUInt("progress",2);p.end();
+  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);p.end();
+  v.shiftRight=counts&255;v.shiftWrong=(counts>>8)&255;v.shiftEarned=(counts>>16)&255;
   v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
  }
  v.problem();
@@ -179,8 +182,14 @@ static void runNightVisitors(){
    }else if(before==Clear&&a){
     if(v.plate)v.remove();else v.sweep();
    }
-   if(before==v.phase)v.update(dt,a&&(before==Entry||before==Hall||before==Rest||before==Refused));
+   if(before==v.phase)v.update(dt,a&&(before==Entry||before==Hall||before==Rest||before==Refused||before==Report));
    if(before==Hall&&!wasPaid&&v.paid&&v.correct&&v.served)gameTone(BUZZER,1047,55);
+   if(before!=Report&&v.phase==Report){
+    // A stamp thud for a reprimand, a short rising chime for a clean shift.
+    if(v.reportFine||v.reportWrong>=reprimandMistakes)gameTone(BUZZER,110,220);
+    else{gameTone(BUZZER,1319,60);delay(70);gameTone(BUZZER,1760,90);}
+    save(v);
+   }
    if(before!=Door&&v.phase==Door){
     save(v);nextKnock=0;shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);
    }

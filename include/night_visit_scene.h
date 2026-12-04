@@ -370,4 +370,67 @@ static void rest(GFXcanvas1& c,const Visit& v){
   c.drawLine(169,y,181,116,0);
  }
 }
+
+// End of a shift: a report sheet slides up and fills in row by row. Right decisions,
+// mistakes and coins earned; three mistakes stamp a reprimand and take the fine.
+// The foot of the sheet shows the next shift's admission rule.
+static void report(GFXcanvas1& c,const Visit& v){
+ using NightSceneUI::Icon;
+ using NightSceneUI::icon;
+ const float age=v.age;
+ c.fillScreen(0);
+ const int top=22+mix(218,0,stage(age,0,380));
+ constexpr int x=78,w=164,h=206;
+ // Paper on a clipboard.
+ c.fillRoundRect(x,top,w,h,5,1);
+ c.drawRoundRect(x+3,top+3,w-6,h-6,3,0);
+ c.fillRoundRect(x+w/2-22,top-7,44,15,4,0);
+ c.fillRoundRect(x+w/2-19,top-5,38,11,3,1);
+ c.fillRect(x+w/2-8,top-2,16,5,0);
+ // Header: the rule of the shift that just ended, and a mark per guest: dot right, cross wrong.
+ icon({c,x+14,top+14,26},NightSceneUI::rules[v.reportShift%6]);
+ for(int i=0;i<6;++i){
+  const int mx=x+60+i*15,my=top+27;
+  if(i<v.reportRight)c.fillCircle(mx,my,4,0);
+  else if(i<v.reportRight+v.reportWrong){c.drawLine(mx-4,my-4,mx+4,my+4,0);c.drawLine(mx+4,my-4,mx-4,my+4,0);}
+  else c.drawCircle(mx,my,4,0);
+ }
+ c.drawFastHLine(x+10,top+48,w-20,0);
+ c.setTextColor(0);c.setTextSize(3);
+ char text[8];
+ const int rows[]={v.reportRight,v.reportWrong,v.reportEarned};
+ for(int i=0;i<3;++i){
+  if(age<450+250*i)break;
+  const int y=top+56+i*30;
+  if(i==0)icon({c,x+14,y,24},Icon::Check);
+  if(i==1)icon({c,x+14,y,24},Icon::Reject);
+  if(i==2)sprite(c,NightArt::coin,x+15,y+1,22,22);
+  snprintf(text,sizeof(text),i==2?"+%d":"%d",rows[i]);
+  c.setCursor(x+50,y+2);c.print(text);
+ }
+ const bool reprimand=v.reportWrong>=Night::reprimandMistakes;
+ if(reprimand&&age>=1250){
+  // The fine on its own row, and a rubber stamp slammed over the sheet.
+  const int y=top+56+3*30;
+  sprite(c,NightArt::coin,x+15,y+1,22,22);
+  snprintf(text,sizeof(text),"-%d",v.reportFine);
+  c.setCursor(x+50,y+2);c.print(text);
+  const int cx=x+124,cy=top+120,r=mix(40,27,stage(age,1250,1370));
+  for(int ring=0;ring<3;++ring)c.drawCircle(cx,cy,r-ring,0);
+  c.drawCircle(cx,cy,r-7,0);
+  icon({c,cx-r/2,cy-r/2,r},Icon::Reject);
+  icon({c,cx-r/2+1,cy-r/2,r},Icon::Reject);
+ }
+ // Foot: the next shift's rule, and A to start it once the sheet is filled in.
+ if(age>=Night::reportReadyAge){
+  const int y=top+h-30;
+  c.drawFastHLine(x+10,y-6,w-20,0);
+  NightSceneUI::Mark{c,x+14,y,22}.arrow(1,8,14,8);
+  icon({c,x+44,y-2,24},NightSceneUI::rules[v.shift%6]);
+  if((v.age/400)%2==0){
+   c.drawCircle(x+w-24,y+10,8,0);
+   c.setTextSize(1);c.setCursor(x+w-26,y+7);c.print('A');
+  }
+ }
+}
 }

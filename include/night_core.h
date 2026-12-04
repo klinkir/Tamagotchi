@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 namespace Night {
-enum Phase { Door, Refused, Entry, Choose, Eating, Clear, Sweep, Hall, Rest };
+enum Phase { Door, Refused, Entry, Choose, Eating, Clear, Sweep, Hall, Rest, Report };
 constexpr uint32_t tableArrivalDuration=480;
 constexpr uint32_t eatingDuration=1050;
 constexpr uint32_t plateLiftDuration=260;
@@ -11,6 +11,11 @@ constexpr uint32_t paymentContactAge=1820;
 constexpr uint8_t accountantTurn=3;          // Fourth guest of every shift.
 constexpr uint32_t calculatorPushDuration=700;
 constexpr uint32_t answerShowDuration=1100;  // Result on the screen, then the calculator withdraws.
+// After the sixth guest of a shift a report sums it up. Three mistakes earn a reprimand and a fine.
+constexpr uint8_t reprimandMistakes=3;
+constexpr int reprimandFine=3;
+constexpr uint32_t reportReadyAge=1500;     // The report finishes filling in; A goes on from here.
+constexpr uint32_t reportDuration=12000;    // Goes on by itself after this.
 struct Visit {
  Phase phase=Door;
  uint8_t id=0, shift=0, food=0, inShift=0, visits=0;
@@ -23,6 +28,9 @@ struct Visit {
  bool minus=false, answered=false, answerOk=false, tensDigit=false;
  int guess=0;
  uint32_t calculatorAge=0, answerAge=0;
+ // The running shift, and the report of the shift that just ended.
+ uint8_t shiftRight=0, shiftWrong=0, shiftEarned=0;
+ uint8_t reportRight=0, reportWrong=0, reportEarned=0, reportFine=0, reportShift=0;
  bool accountant()const{return inShift==accountantTurn;}
  int answer()const{return minus?sumA-sumB:sumA+sumB;}
  // The sum depends only on saved progress, so a reloaded game shows the same one.
@@ -57,14 +65,24 @@ struct Visit {
  void enter(Phase next){phase=next;age=0;}
  void next(){
    ++serial; id=(id+7)%25;
-   if(++inShift==6){inShift=0;shift=(shift+1)%6;}
+   const bool shiftOver=++inShift==6;
+   if(shiftOver){inShift=0;reportShift=shift;shift=(shift+1)%6;}
    inspected=zoom=admitted=paid=served=plate=false;
    greeting=mutter=refusal=false;knock=true;shutter=0;enter(Door);
    problem();
+   if(shiftOver)report();
+ }
+ // Closes the shift's books: the counts move to the report and the new shift starts at zero.
+ void report(){
+   reportRight=shiftRight;reportWrong=shiftWrong;reportEarned=shiftEarned;reportFine=0;
+   if(reportWrong>=reprimandMistakes){reportFine=money<reprimandFine?money:reprimandFine;money-=reportFine;}
+   shiftRight=shiftWrong=shiftEarned=0;
+   enter(Report);
  }
  void decide(bool admit,bool eligible){
    if(phase!=Door||!inspected||admitted)return;
    correct=admit==eligible;
+   if(correct){if(shiftRight<255)++shiftRight;}else if(shiftWrong<255)++shiftWrong;
    if(admit){admitted=true;wasClean=!dirty;enter(Entry);}
    else {refusal=true;zoom=false;enter(Refused);}
  }
@@ -90,7 +108,7 @@ struct Visit {
  void pay(){
    if(phase!=Hall||paid)return;
    paid=true;
-   if(correct&&served)money+=payment();
+   if(correct&&served){money+=payment();shiftEarned+=payment();}
  }
  int payment()const{return (wasClean?2:1)+(accountant()?1:0);}
  void update(uint32_t dt,bool skip=false){
@@ -111,6 +129,7 @@ struct Visit {
       if(age>=3450||skip){++visits;if(visits%4==1)enter(Rest);else next();}
       break;
     case Rest: if(age>=1040||skip)next();break;
+    case Report: if(age>=reportDuration||(skip&&age>=reportReadyAge))enter(Door);break;
     default:break;
    }
  }

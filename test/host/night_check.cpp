@@ -316,6 +316,16 @@ int main(){
   wrong.guess=wrong.answer()+1;wrong.submit();wrong.update(answerShowDuration);
   assert(wrong.phase==Refused&&!wrong.correct);
  }
+ {
+  Visit shift;shift.inShift=5;shift.money=10;shift.shiftRight=3;shift.shiftWrong=2;shift.shiftEarned=6;
+  shift.next();
+  assert(shift.phase==Report&&shift.reportRight==3&&shift.reportWrong==2&&shift.reportEarned==6);
+  assert(shift.reportFine==0&&shift.money==10&&shift.shiftRight==0&&shift.shiftWrong==0);
+  shift.update(reportReadyAge-1,true);assert(shift.phase==Report);
+  shift.update(1,true);assert(shift.phase==Door&&shift.inShift==0);
+  Visit fined;fined.inShift=5;fined.money=2;fined.shiftWrong=3;fined.next();
+  assert(fined.reportFine==2&&fined.money==0);
+ }
  checkLookControls();
  puts("PASS: 25 IDs; partial vs full closure; one admit; plate guard; pre-service cleanliness; one payment; skips");
 }

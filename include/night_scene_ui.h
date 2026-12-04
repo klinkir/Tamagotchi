@@ -1,7 +1,7 @@
 #pragma once
 
 namespace NightSceneUI {
-enum class Icon { Eye, Eyes, Stalk, Gear, Helmet, Pair, Dial, Look, Enter, Reject, Serve, Lift, Brush, Pause, Resume, Leave };
+enum class Icon { Eye, Eyes, Stalk, Gear, Helmet, Pair, Dial, Look, Enter, Reject, Serve, Lift, Brush, Pause, Resume, Leave, Check };
 
 struct Mark {
  GFXcanvas1& c;
@@ -52,6 +52,7 @@ static void icon(const Mark& m,Icon kind){
   case Icon::Pause:m.box(3,3,3,10);m.box(10,3,3,10);break;
   case Icon::Resume:m.line(5,3,5,13);m.line(5,3,13,8);m.line(13,8,5,13);break;
   case Icon::Leave:m.line(10,2,3,2);m.line(3,2,3,14);m.line(3,14,10,14);m.arrow(6,8,15,8);break;
+  case Icon::Check:m.line(2,9,6,13);m.line(2,10,6,14);m.line(6,13,14,3);m.line(6,14,14,4);break;
  }
 }
 
@@ -60,8 +61,10 @@ static void panel(GFXcanvas1& c,int x,int y,int w,int h){
  c.fillCircle(x+4,y+4,1,0);c.fillCircle(x+w-5,y+h-5,1,0);
 }
 
+// The admission rule of each shift, as shown on the window plate.
+static constexpr Icon rules[]={Icon::Eye,Icon::Eyes,Icon::Stalk,Icon::Gear,Icon::Helmet,Icon::Pair};
+
 static void windowPlate(GFXcanvas1& c,const Night::Visit& v,int x,int y,int w,int h){
- static constexpr Icon rules[]={Icon::Eye,Icon::Eyes,Icon::Stalk,Icon::Gear,Icon::Helmet,Icon::Pair};
  panel(c,x,y,w,h);
  const int size=h*2/3;
  icon({c,x+w/8,y+(h-size)/2,size},rules[v.shift]);
