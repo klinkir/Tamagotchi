@@ -131,6 +131,89 @@ static Box visitorBox(uint8_t id,const Projection& outside){
  return {center-width/2,top,center-width/2+width,top+height};
 }
 
+// The cover is hinged along the top of the opening and swings toward the player.
+// It is drawn in perspective from eye level (the middle of the opening): the face the
+// player sees while closed foreshortens as it lifts, turns edge-on at about 83 degrees,
+// and then the metal back of the cover shows above the opening.
+constexpr float flapMaxAngle=1.658f;   // 95 degrees: a little past level, clear of the top 16 rows.
+constexpr float flapFocal=450;         // Distance to the opening in pixels; smaller exaggerates depth.
+
+// Shutter 0..100 to the swing angle. A hinged cover reveals the opening as 1-cos(angle),
+// so this keeps the uncovered part growing about as evenly as the dial turns.
+static float flapAngle(int shutter){
+ const float p=constrain(shutter,0,100)/100.0f;
+ return acosf(1-p)*flapMaxAngle/1.5708f;
+}
+
+static bool dither(int x,int y,int level){
+ static constexpr uint8_t bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+ return bayer[y&3][x&3]<level;
+}
+
+static void flapBack(GFXcanvas1& c,int x,int y,float u,float across){
+ // Riveted steel: half-tone plate, two ribs and a darker band near the hinge.
+ bool white=dither(x,y,u<.12f?5:8);
+ const float rib=fmodf(u*3,1);
+ if(rib<.08f)white=false;else if(rib<.14f)white=true;
+ if((across<.05f||across>.95f)&&fmodf(u*8,1)<.25f)white=false;
+ c.drawPixel(x,y,white);
+}
+
+static void flap(GFXcanvas1& c,const Projection& near,int shutter,int shake,Box clip){
+ const auto& art=NightArt::shutter;
+ const int pad=3,stride=(art.w+7)/8;
+ const float angle=flapAngle(shutter),s=sinf(angle),co=cosf(angle);
+ const float f=flapFocal*near.scale;
+ const float cx=near.x(160),cy=near.y((opening.t+opening.b)/2.0f);
+ const float hinge=near.y(opening.t-pad)+(shutter?0:shake);
+ const float left=near.x(opening.l-pad),right=near.x(opening.r+pad);
+ const float length=(opening.b-opening.t+2*pad)*near.scale;
+ // A point at u (0 at the hinge, 1 at the free edge) lies at height hinge+u*length*cos
+ // and depth f-u*length*sin; project it to y = cy + (a+u*b)*f/(f-u*e).
+ const float a=hinge-cy,b=length*co,e=length*s;
+ const bool front=a*s+f*co>0;                 // Still facing the player, not yet past edge-on.
+ const float edge=cy+(a+b)*f/(f-e);
+ const int top=max(0,int(floorf(min(hinge,edge)))),bottom=min(screenHeight,int(ceilf(max(hinge,edge)))+1);
+ // The front darkens as it turns away from the room light.
+ const int shade=front?constrain(int(16*angle/1.45f)-6,0,8):0;
+ for(int y=top;y<bottom;++y){
+  const float t=(y+.5f-cy)/f,denom=b+t*e;
+  if(fabsf(denom)<1e-4f)continue;
+  const float u=(t*f-a)/denom;
+  if(u<0||u>1)continue;
+  const float scale=f/(f-u*e);
+  const int xl=lroundf(cx+(left-cx)*scale),xr=lroundf(cx+(right-cx)*scale);
+  // Below the hinge the cover is seen through the opening; above it, over the wall.
+  const bool inside=y>=hinge;
+  if(inside&&(y<clip.t||y>=clip.b))continue;
+  const int from=max(inside?clip.l:0,xl),to=min(inside?clip.r:screenWidth,xr);
+  const int sy=min(art.h-1,int(u*art.h));
+  for(int x=from;x<to;++x){
+   const float across=float(x-xl)/max(1,xr-xl);
+   if(!front){flapBack(c,x,y,u,across);continue;}
+   const int sx=min(art.w-1,int(across*art.w));
+   if(art.mask&&!pixelBit(art.mask,stride,sx,sy))continue;
+   bool white=pixelBit(art.bits,stride,sx,sy);
+   if(white&&shade&&dither(x,y,shade))white=false;
+   c.drawPixel(x,y,white);
+  }
+ }
+ if(!shutter)return;
+ // The cover's thickness along its free edge, and the hinge bar.
+ const int ey=lroundf(edge),thick=max(1,int(2+3*s));
+ for(int y=ey-(front?0:thick);y<ey+(front?thick:0);++y){
+  if(y<0||y>=screenHeight)continue;
+  const bool inside=y>=hinge;
+  if(inside&&(y<clip.t||y>=clip.b))continue;
+  const float scale=f/(f-e);
+  const int xl=lroundf(cx+(left-cx)*scale),xr=lroundf(cx+(right-cx)*scale);
+  c.drawFastHLine(max(inside?clip.l:0,xl),y,min(inside?clip.r:screenWidth,xr)-max(inside?clip.l:0,xl),y==ey?1:0);
+ }
+ const int hy=lroundf(hinge);
+ c.drawFastHLine(lroundf(left),hy-1,lroundf(right-left),0);
+ c.drawFastHLine(lroundf(left),hy,lroundf(right-left),0);
+}
+
 static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,float lookY,
                  int shake,NightFace::Pose face){
  const Projection near=frameProjection(zoom,lookX,lookY);
@@ -148,13 +231,7 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
   sprite(c,art,guest.l,guest.t,guest.r-guest.l,guest.b-guest.t,clip,
          NightUI::visitorLids(visit.id,face),NightUI::visitorMouth(visit.id,face));
  }
- if(visit.shutter<100){
-  const int pad=3,travel=opening.b-opening.t+pad;
-  const float bottom=opening.t+travel*(100-visit.shutter)/100.0f+shake;
-  const int height=lroundf((opening.b-opening.t+2*pad)*near.scale);
-  const int left=near.x(opening.l-pad),right=near.x(opening.r+pad);
-  sprite(c,NightArt::shutter,left,near.y(bottom)-height,right-left,height,clip);
- }
+ flap(c,near,visit.shutter,shake,clip);
  restoreCorners(c,hole,near);
 }
 }
