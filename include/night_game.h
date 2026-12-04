@@ -88,6 +88,13 @@ static void load(Visit& v){
  uint32_t s=p.getUInt("progress",2);p.end();
  v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
 }
+// Leaving mid-visit. Only the guest's identity is stored, not the phase, so a guest
+// who has already paid counts as done: otherwise they would come back and pay again.
+static void saveOnExit(Visit v){
+ if(v.phase==Hall&&v.paid){++v.visits;v.next();}
+ else if(v.phase==Rest)v.next();
+ save(v);
+}
 #endif
 }
 #ifndef NIGHT_RENDER_TEST
@@ -116,7 +123,7 @@ static void runNightVisitors(){
  confirmClick();backClick();encDelta();
  while(true){
   delay(2);
-  if(gamesMenuRequested){save(v);break;}
+  if(gamesMenuRequested){saveOnExit(v);break;}
   uint32_t now=millis(),dt=now-last;last=now;
   bool a=confirmClick(),b=backClick();
 #ifdef REAL_P4
@@ -133,7 +140,7 @@ static void runNightVisitors(){
   int d=encDelta();if(v.phase==Door)d*=8;
 #endif
   bool eligible=(visitors[v.id].tags&(1<<v.shift))!=0;
-  if(paused){if(b)break;if(a)paused=false;}
+  if(paused){if(b){saveOnExit(v);break;}if(a)paused=false;}
   else if(b){paused=true;gameNoTone(BUZZER);face.stopVoice();}
   else{
    face.advance(dt);
