@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "author": "tamagotchi",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-p4-preview", "id": "esp", "top": 0, "left": 0,
+      "attrs": { "flashSize": "32", "psramSize": "8", "psramType": "octal","chipRevision": "3.1" } },
+    { "type": "wokwi-ili9341", "id": "lcd1", "top": 0, "left": 380, "rotate": 90, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "imu1", "top": -160, "left": 140, "attrs": {} },
+    { "type": "wokwi-ky-040", "id": "dial", "top": 300, "left": 120, "attrs": {} },
+
+    { "type": "wokwi-pushbutton", "id": "up",    "top": 40,  "left": -230, "attrs": { "color": "blue", "label": "UP", "key": "ArrowUp" } },
+    { "type": "wokwi-pushbutton", "id": "left",  "top": 110, "left": -300, "attrs": { "color": "blue", "label": "LEFT", "key": "ArrowLeft" } },
+    { "type": "wokwi-pushbutton", "id": "right", "top": 110, "left": -160, "attrs": { "color": "blue", "label": "RIGHT", "key": "ArrowRight" } },
+    { "type": "wokwi-pushbutton", "id": "down",  "top": 180, "left": -230, "attrs": { "color": "blue", "label": "DOWN", "key": "ArrowDown" } },
+
+    { "type": "wokwi-pushbutton", "id": "btnA",  "top": 280, "left": -160, "attrs": { "color": "green", "label": "A", "key": "z" } },
+    { "type": "wokwi-pushbutton", "id": "btnB",  "top": 280, "left": -300, "attrs": { "color": "red", "label": "B", "key": "x" } },
+    { "type": "wokwi-pushbutton", "id": "menu",  "top": 360, "left": -300, "attrs": { "color": "yellow", "label": "MENU", "key": "m" } },
+    { "type": "wokwi-pushbutton", "id": "power", "top": 360, "left": -160, "attrs": { "color": "black", "label": "POWER", "key": "p" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+
+    [ "esp:3V3", "lcd1:VCC", "red", [] ],
+    [ "esp:GND.1", "lcd1:GND", "black", [] ],
+    [ "esp:22", "lcd1:CS", "orange", [] ],
+    [ "esp:29", "lcd1:RST", "orange", [] ],
+    [ "esp:23", "lcd1:D/C", "orange", [] ],
+    [ "esp:21", "lcd1:MOSI", "orange", [] ],
+    [ "esp:20", "lcd1:SCK", "orange", [] ],
+    [ "esp:30", "lcd1:LED", "orange", [] ],
+
+    [ "esp:3V3", "imu1:VCC", "red", [] ],
+    [ "esp:GND.1", "imu1:GND", "black", [] ],
+    [ "esp:7", "imu1:SDA", "blue", [] ],
+    [ "esp:8", "imu1:SCL", "blue", [] ],
+
+    [ "esp:3V3", "dial:VCC", "red", [] ],
+    [ "esp:GND.3", "dial:GND", "black", [] ],
+    [ "esp:46", "dial:CLK", "purple", [] ],
+    [ "esp:47", "dial:DT", "purple", [] ],
+
+    [ "esp:4",  "up:1.r",    "green", [] ], [ "esp:GND.2", "up:2.r",    "black", [] ],
+    [ "esp:5",  "down:1.r",  "green", [] ], [ "esp:GND.2", "down:2.r",  "black", [] ],
+    [ "esp:26", "left:1.r",  "green", [] ], [ "esp:GND.2", "left:2.r",  "black", [] ],
+    [ "esp:27", "right:1.r", "green", [] ], [ "esp:GND.2", "right:2.r", "black", [] ],
+    [ "esp:33", "btnA:1.r",  "green", [] ], [ "esp:GND.2", "btnA:2.r",  "black", [] ],
+    [ "esp:32", "btnB:1.r",  "green", [] ], [ "esp:GND.2", "btnB:2.r",  "black", [] ],
+    [ "esp:28", "menu:1.r",  "green", [] ], [ "esp:GND.2", "menu:2.r",  "black", [] ],
+    [ "esp:2",  "power:1.r", "green", [] ], [ "esp:GND.2", "power:2.r", "black", [] ]
+  ],
+  "dependencies": {}
+}

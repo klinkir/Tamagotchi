@@ -1,0 +1,4 @@
+[wokwi]
+version = 1
+firmware = 'firmware_merged.bin'
+elf = '../firmware/esp32-p4-wokwi/firmware.elf'

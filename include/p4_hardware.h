@@ -18,12 +18,22 @@ static bool take(uint16_t key){int i=0;while((1u<<i)!=key&&i<7)i++;portENTER_CRI
 static void clear(){portENTER_CRITICAL(&lock);memset(presses,0,sizeof(presses));dial=nav=0;gate=true;portEXIT_CRITICAL(&lock);}
 static int menuDelta(bool useDpad=true){portENTER_CRITICAL(&lock);int d=dial/128;dial-=d*128;if(useDpad)d+=nav;nav=0;portEXIT_CRITICAL(&lock);return d;}
 static float dialDelta(){portENTER_CRITICAL(&lock);float d=dial/128.0f;dial=nav=0;portEXIT_CRITICAL(&lock);return d;}
+#ifdef WOKWI_SIM
+// Wokwi has no AS5600 part: a KY-040 encoder stands in for the dial in the simulator build only.
+// One detent equals 128 raw AS5600 units, i.e. one menu step.
+static volatile int32_t simTicks=0;static volatile uint32_t simEdge=0;
+static void IRAM_ATTR simTurn(){const uint32_t now=micros();if(now-simEdge<2000)return;simEdge=now;simTicks+=digitalRead(SIM_ENC_DT)==HIGH?1:-1;}
+static void beginSimDial(){pinMode(SIM_ENC_CLK,INPUT_PULLUP);pinMode(SIM_ENC_DT,INPUT_PULLUP);attachInterrupt(digitalPinToInterrupt(SIM_ENC_CLK),simTurn,FALLING);}
+static bool readAngle(uint16_t &angle){angle=uint16_t(simTicks*128)&4095;return true;}
+#else
+static void beginSimDial(){}
 static bool readAngle(uint16_t &angle){
  Wire.beginTransmission(0x36);Wire.write(0x0b);if(Wire.endTransmission(false))return false;
  if(Wire.requestFrom(uint8_t(0x36),uint8_t(3))!=3)return false;
  uint8_t status=Wire.read(),high=Wire.read(),low=Wire.read();
  if(!(status&0x20)||(status&0x18))return false;angle=((high&15)<<8)|low;return true;
 }
+#endif
 static void task(void*){
  Controls::Debounce keys;Controls::Angle angle;uint32_t sensorAt=0,angleAt=0,repeatAt=0;int previousDir=0;
  for(;;){
@@ -45,7 +55,7 @@ static void task(void*){
 static void begin(){
  for(int p:pins)pinMode(p,INPUT_PULLUP);
  pinMode(54,OUTPUT);digitalWrite(54,LOW); // C6 radio held in reset; no networking in this firmware.
- Wire.setClock(400000);Wire.setTimeOut(10);
+ Wire.setClock(400000);Wire.setTimeOut(10);beginSimDial();
  Resources::begin();Speaker::begin();
  running=xTaskCreatePinnedToCore(task,"hardware",4096,nullptr,2,nullptr,0)==pdPASS;
  if(!running)Serial.println("Hardware worker could not start");

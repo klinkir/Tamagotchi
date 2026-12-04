@@ -23,6 +23,10 @@
 #define BTN2 BUTTON_B
 #define BTN3 BUTTON_A
 #define BUZZER -1 // Compatibility token; P4 sound is sent to ES8311/I2S.
+#ifdef WOKWI_SIM
+#define SIM_ENC_CLK 46 // Simulator only: KY-040 in place of the AS5600 dial.
+#define SIM_ENC_DT 47
+#endif
 #if !defined(ARDUINO_ARCH_ESP32)
 #define ENC_CLK 4
 #define ENC_DT 5

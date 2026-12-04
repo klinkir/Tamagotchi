@@ -22,6 +22,31 @@
 #include "p4_display.h"
 #endif
 
+// On-screen hints name the buttons of the device the firmware runs on.
+#ifdef REAL_P4
+#define TXT_SENSOR_BACK "A or B: back"
+#define TXT_POUR_HINT "TURN TO POUR  /  A TO SERVE"
+#define TXT_POUR_START "A TO START"
+#define TXT_POUR_AGAIN "A TO PLAY AGAIN"
+#define TXT_PICK_HINT "Turn: choose   A: OK   B: back"
+#define TXT_PICK_X 70
+#define TXT_STATS_BACK "A or B: back"
+#define TXT_STATS_X 124
+#define TXT_WAKE "A to wake up"
+#define TXT_WAKE_X 124
+#else
+#define TXT_SENSOR_BACK "Btn1 or Btn3: back"
+#define TXT_POUR_HINT "TURN TO POUR  /  BTN3 TO SERVE"
+#define TXT_POUR_START "BTN3 TO START"
+#define TXT_POUR_AGAIN "BTN3 TO PLAY AGAIN"
+#define TXT_PICK_HINT "Turn: choose   Btn3: OK   Btn1: back"
+#define TXT_PICK_X 40
+#define TXT_STATS_BACK "Btn3 or Btn1: back"
+#define TXT_STATS_X 96
+#define TXT_WAKE "Btn3 to wake up"
+#define TXT_WAKE_X 112
+#endif
+
 #ifdef REAL_P4
 P4Display tft;
 #else
@@ -179,7 +204,7 @@ void runSensor() {
   tft.setTextSize(1);
   tft.setTextColor(ILI9341_DARKGREY);
   tft.setCursor(10, 228);
-  tft.print("Btn1 or Btn3: back");
+  tft.print(TXT_SENSOR_BACK);
 
   if (!mpuOk) {
     tft.setTextSize(2);
@@ -646,8 +671,8 @@ static void gmTitle() {
   gmDrawGlass(false, 0);
   gmSetGooseMood(GOOSE_IDLE);
   gmCounterText("POUR TIME", 166, 2);
-  gmCounterText("TURN TO POUR  /  BTN3 TO SERVE", 188);
-  gmCounterText("BTN3 TO START", 201);
+  gmCounterText(TXT_POUR_HINT, 188);
+  gmCounterText(TXT_POUR_START, 201);
   gmState = GM_TITLE;
 }
 
@@ -664,7 +689,7 @@ static void gmOver() {
   tft.setCursor(112, 170); tft.print("TIME UP!");
   tft.setTextSize(1); tft.setCursor(124, 194);
   tft.print("Best $"); tft.print(gBest);
-  gmCounterText("BTN3 TO PLAY AGAIN", 207);
+  gmCounterText(TXT_POUR_AGAIN, 207);
   gmSetGooseMood(gMoney >= 15 ? GOOSE_DELIGHTED :
                  (gMoney > 0 ? GOOSE_HAPPY : GOOSE_SAD));
   gOverAt = millis();
@@ -762,6 +787,7 @@ void runGame() {
     const unsigned long now = millis();
     if (now - lastFrame < 20) { delay(1); continue; }
     lastFrame = now;
+    systemService(); // MENU/POWER even when a frame takes longer than its budget.
     frameNo++;
     const bool click = confirmClick();
     if (gamesMenuRequested || backClick()) break;
@@ -1045,8 +1071,8 @@ static int hmPick(const char* title, const char* const* names, int n) {
   for (int i = 0; i < n; i++) hmPickRow(names, i, sel);
   tft.setTextSize(1);
   tft.setTextColor(ILI9341_DARKGREY, hmBG);
-  tft.setCursor(40, 224);
-  tft.print("Turn: choose   Btn3: OK   Btn1: back");
+  tft.setCursor(TXT_PICK_X, 224);
+  tft.print(TXT_PICK_HINT);
 
   confirmClick();
   backClick();
@@ -1093,8 +1119,8 @@ static void hmStats() {
   hmStatRow(170, "Energy", hmEnergy, tft.color565(90, 170, 255));
   tft.setTextSize(1);
   tft.setTextColor(ILI9341_DARKGREY, hmBG);
-  tft.setCursor(96, 224);
-  tft.print("Btn3 or Btn1: back");
+  tft.setCursor(TXT_STATS_X, 224);
+  tft.print(TXT_STATS_BACK);
   confirmClick();
   backClick();
   while (true) {
@@ -1126,8 +1152,8 @@ static void hmSleep() {
   tft.fillScreen(hmNightBG);
   tft.setTextSize(1);
   tft.setTextColor(tft.color565(110, 120, 150), hmNightBG);
-  tft.setCursor(112, 224);
-  tft.print("Btn3 to wake up");
+  tft.setCursor(TXT_WAKE_X, 224);
+  tft.print(TXT_WAKE);
   confirmClick();
   backClick();
   unsigned long tEnergy = millis();
@@ -1186,6 +1212,10 @@ void runHome() {
     const bool fromStandby = gamesMenuRequested;
     if (!fromStandby && now - last < 30) { delay(1); continue; }
     last = now;
+    if (!fromStandby) {
+      systemService(); // MENU/POWER even when a frame takes longer than its budget.
+      if (gamesMenuRequested) continue; // Standby asked for games: open them next pass.
+    }
 
     // выбор иконки энкодером
     int d = encDelta();

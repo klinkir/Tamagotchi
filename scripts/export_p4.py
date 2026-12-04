@@ -25,5 +25,19 @@ def export_p4(source, target, env):
         staged = dest / (name + ".tmp")
         copyfile(build / name, staged)
         staged.replace(dest / name)
+    if env.subst("$PIOENV") == "esp32-p4-wokwi":
+        merge_for_wokwi(dest, env)
+
+def merge_for_wokwi(dest, env):
+    # Wokwi boots a whole flash image: bootloader at 0x2000 on the P4.
+    platform = env.PioPlatform()
+    esptool = Path(platform.get_package_dir("tool-esptoolpy")) / "esptool.py"
+    app0 = Path(platform.get_package_dir("framework-arduinoespressif32")) / "tools" / "partitions" / "boot_app0.bin"
+    out = Path(env.subst("$PROJECT_DIR")) / "sim-p4" / "firmware_merged.bin"
+    env.Execute(env.VerboseAction(
+        '"$PYTHONEXE" "%s" --chip esp32p4 merge_bin -o "%s" --flash_mode keep --flash_freq keep --flash_size keep '
+        '0x2000 "%s" 0x8000 "%s" 0xe000 "%s" 0x10000 "%s"' % (
+            esptool, out, dest / "bootloader.bin", dest / "partitions.bin", app0, dest / "firmware.bin"),
+        "Merging Wokwi flash image"))
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", export_p4)
