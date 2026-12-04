@@ -1,0 +1,7 @@
+# Firmware images and resources are binary: never convert line endings.
+*.bin binary
+*.elf binary
+*.tgr binary
+*.png binary
+*.gif binary
+*.zip binary
