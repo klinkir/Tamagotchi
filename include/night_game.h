@@ -1,6 +1,7 @@
 #pragma once
 #include "night_core.h"
 #include "night_art.h"
+#include "night_accountant_art.h"
 #include "night_face.h"
 #include "night_scene_ui.h"
 #ifdef REAL_P4
@@ -55,6 +56,10 @@ static const NightFace::Patch* visitorMouth(uint8_t id,NightFace::Pose face){
 static void cover(GFXcanvas1& c){
  bg(c,NightArt::cover);
 }
+// The accountant walks in his place in the rotation, so draw him instead of visitors[id].
+static const Visitor& guestArt(const Visit& v){
+ return v.accountant()?NightAccountantArt::guest:visitors[v.id];
+}
 }
 
 #include "night_window_scene.h"
@@ -84,9 +89,16 @@ static void save(const Visit& v){
  p.putUInt("progress",state);p.end();
 }
 static void load(Visit& v){
- Preferences p;if(!p.begin("nightvis",true))return;
- uint32_t s=p.getUInt("progress",2);p.end();
- v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
+ Preferences p;
+ if(p.begin("nightvis",true)){
+  uint32_t s=p.getUInt("progress",2);p.end();
+  v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
+ }
+ v.problem();
+}
+static void calculatorBeep(bool ok){
+ if(ok){gameTone(BUZZER,1568,45);delay(55);gameTone(BUZZER,2093,70);}
+ else gameTone(BUZZER,196,260);
 }
 // Leaving mid-visit. Only the guest's identity is stored, not the phase, so a guest
 // who has already paid counts as done: otherwise they would come back and pay again.
@@ -131,15 +143,18 @@ static void runNightVisitors(){
   const auto controls=Hardware::snapshot();
   const int lookDirection=controls.x,tiltDirection=controls.y;
   float raw=Hardware::dialDelta();
-  angleRemainder+=raw*(v.phase==Door?8:1);
+  // The dial swings the cover quickly, but enters the accountant's answer one by one.
+  const bool calculatorOut=v.accountant()&&v.inspected;
+  angleRemainder+=raw*(v.phase==Door&&!calculatorOut?8:1);
   int d=int(angleRemainder);angleRemainder-=d;
 #else
   bool held=digitalRead(BTN2)==LOW,zoom=held&&!zoomHeld;zoomHeld=held;
   const int lookDirection=int(digitalRead(DPAD_RIGHT)==LOW)-int(digitalRead(DPAD_LEFT)==LOW);
   const int tiltDirection=int(digitalRead(DPAD_DOWN)==LOW)-int(digitalRead(DPAD_UP)==LOW);
-  int d=encDelta();if(v.phase==Door)d*=8;
+  const bool calculatorOut=v.accountant()&&v.inspected;
+  int d=encDelta();if(v.phase==Door&&!calculatorOut)d*=8;
 #endif
-  bool eligible=(visitors[v.id].tags&(1<<v.shift))!=0;
+  bool eligible=(guestArt(v).tags&(1<<v.shift))!=0;
   if(paused){if(b){saveOnExit(v);break;}if(a)paused=false;}
   else if(b){paused=true;gameNoTone(BUZZER);face.stopVoice();}
   else{
@@ -147,12 +162,18 @@ static void runNightVisitors(){
    Phase before=v.phase;
    const bool wasPaid=v.paid;
    if(before==Door){
-    v.window(d);
+    if(calculatorOut){
+     // Once the calculator is out, the dial and A belong to it and the cover stays where it is.
+     const int guess=v.guess;
+     v.dial(d);
+     if(v.guess!=guess)gameTone(BUZZER,1760,12);
+     if(a&&v.calculatorReady()){v.submit();calculatorBeep(v.answerOk);}
+    }else v.window(d);
     shutterDisplay.move(v.shutter,dt,75.0f,.15f);
     if(shutterDisplay.value<=0){shutterDisplay={};v.finishClosing(eligible);}
     else if(shutterDisplay.value>=100)shutterDisplay={100,0};
     if(zoom&&v.shutter>0)v.zoom=!v.zoom;
-    if(a&&v.shutter>=34)v.decide(true,eligible);
+    if(a&&v.shutter>=34&&!v.accountant())v.decide(true,eligible);
    }else if(before==Choose){
     v.food=((v.food+d%8)%8+8)%8;if(a)v.serve();
    }else if(before==Clear&&a){
@@ -171,6 +192,11 @@ static void runNightVisitors(){
 #else
     soundKnock();
 #endif
+   }
+   if(v.accountant()&&(v.greeting||v.mutter||v.refusal)){
+    // He has no recorded voice: the calculator chirps hello, and the result beeps are his reply.
+    if(v.greeting){gameTone(BUZZER,2349,30);delay(45);gameTone(BUZZER,2349,30);}
+    v.greeting=v.mutter=v.refusal=false;
    }
    if(v.greeting||v.mutter||v.refusal){
     const auto voice=v.refusal?NightFace::Refusal:v.mutter?NightFace::Mutter:NightFace::Greeting;

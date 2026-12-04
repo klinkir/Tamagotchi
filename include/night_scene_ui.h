@@ -87,7 +87,7 @@ static void tablePlate(GFXcanvas1& c,const Night::Visit& v){
 static void cabinetDisplay(GFXcanvas1& c,const Night::Visit& v){
  const bool receipt=v.paid&&v.age<Night::paymentContactAge+500;
  char digits[8];
- if(receipt&&v.correct&&v.served)snprintf(digits,sizeof(digits),"+%d",v.wasClean?2:1);
+ if(receipt&&v.correct&&v.served)snprintf(digits,sizeof(digits),"+%d",v.payment());
  else if(receipt)strcpy(digits,"-");
  else snprintf(digits,sizeof(digits),"%d",v.money);
  c.fillRect(237,128,34,14,0);

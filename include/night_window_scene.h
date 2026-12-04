@@ -120,15 +120,56 @@ static constexpr Placement visitorsAtWindow[]={
  {-50,85,99},{54,73,96},{-54,70,138},{48,100,143},{-49,68,120}
 };
 
-static Box visitorBox(uint8_t id,const Projection& outside){
- const auto& guest=visitorsAtWindow[id];
- const auto& art=NightArt::visitors[id].portrait;
+static constexpr Placement accountantAtWindow={-58,112,145};
+
+static Box guestBox(const Placement& guest,const NightArt::Sprite& art,const Projection& outside){
  const float shape=min(145.0f/art.h,166.0f/art.w);
  const int height=lroundf(art.h*shape*outside.scale),width=lroundf(art.w*shape*outside.scale);
  const float eyeHeight=148-min(12.0f,abs(int(guest.mouth)-guest.eyes)*.17f);
  const int center=outside.x(160+guest.x);
  const int top=outside.y(eyeHeight-guest.eyes*shape);
  return {center-width/2,top,center-width/2+width,top+height};
+}
+
+static Box visitorBox(uint8_t id,const Projection& outside){
+ return guestBox(visitorsAtWindow[id],NightArt::visitors[id].portrait,outside);
+}
+
+// The accountant's calculator rises from below the sill into the right of the opening,
+// bumps the glass, and shows his sum. The dial enters the answer on its second line.
+static void calculator(GFXcanvas1& c,const Night::Visit& v,const Projection& near,Box clip){
+ namespace Art=NightAccountantArt;
+ const float push=NightUI::ease(v.calculatorAge/float(Night::calculatorPushDuration));
+ const float withdraw=v.answered?NightUI::ease((v.answerAge-650.0f)/400):0;
+ const float rise=push*(1-withdraw);
+ if(rise<=0)return;
+ const float since=float(v.calculatorAge)-Night::calculatorPushDuration;
+ const float bump=since>0&&since<160?3*sinf(since/160*3.14159265f):0;
+ const float worldTop=opening.b+2+(opening.t+9-opening.b-2)*rise+bump;
+ const int x=near.x(150),y=near.y(worldTop);
+ const int w=lroundf(Art::calculator.w*near.scale),h=lroundf(Art::calculator.h*near.scale);
+ sprite(c,Art::calculator,x,y,w,h,clip);
+ const Box glass={x+Art::screenL*w/Art::calculator.w,y+Art::screenT*h/Art::calculator.h,
+                  x+Art::screenR*w/Art::calculator.w,y+Art::screenB*h/Art::calculator.h};
+ // Text is not clipped, so write only once the whole screen is inside the opening.
+ if(glass.t<clip.t||glass.b>clip.b||glass.l<clip.l||glass.r>clip.r)return;
+ char lines[2][8];
+ if(v.answered)snprintf(lines[0],sizeof(lines[0]),"%s",v.answerOk?"OK":"ERROR");
+ else snprintf(lines[0],sizeof(lines[0]),"%d%c%d",v.sumA,v.minus?'-':'+',v.sumB);
+ if(v.calculatorAge>=Night::calculatorPushDuration)snprintf(lines[1],sizeof(lines[1]),"=%d",v.guess);
+ else lines[1][0]=0;
+ c.setTextSize(2);c.setTextColor(0);
+ const int lineStep=(glass.b-glass.t)/2;
+ for(int i=0;i<2;++i){
+  const int width=strlen(lines[i])*12;
+  c.setCursor(glass.r-3-width,glass.t+1+i*lineStep);
+  c.print(lines[i]);
+ }
+ // A blinking cursor under the number while he waits for the answer.
+ if(v.calculatorReady()&&(v.age/350)%2==0){
+  const int digits=strlen(lines[1])-1;
+  c.fillRect(glass.r-3-digits*12,glass.t+1+lineStep+14,digits*12-2,2,0);
+ }
 }
 
 // The cover is hinged along the top of the opening and swings toward the player.
@@ -225,6 +266,15 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
  if(visit.shutter>0){
   const Projection outside=outsideProjection(zoom,lookX,lookY);
   street(c,clip,outside);
+  if(visit.accountant()){
+   const auto& art=NightAccountantArt::portrait;
+   const Box guest=guestBox(accountantAtWindow,art,outside);
+   sprite(c,art,guest.l,guest.t,guest.r-guest.l,guest.b-guest.t,clip);
+   if(visit.inspected)calculator(c,visit,near,clip);
+   flap(c,near,visit.shutter,shake,clip);
+   restoreCorners(c,hole,near);
+   return;
+  }
   const Box guest=visitorBox(visit.id,outside);
   auto art=NightArt::visitors[visit.id].portrait;
   art.mask=NightFace::tableMasks[visit.id];

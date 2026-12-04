@@ -300,6 +300,19 @@ int main(){
  v.dirty=true;v.decide(true,true);assert(!v.wasClean);v.update(0,true);v.serve();v.update(1050);v.remove();v.sweep();v.update(2100);v.update(0,true);assert(v.money==3);
  std::set<int> ids;for(int i=0;i<25;i++){ids.insert(v.id);v.next();}
  assert(ids.size()==25);
+ {
+  Visit right;right.inShift=accountantTurn;right.problem();
+  const int sum=right.answer();assert(right.accountant()&&sum>0&&sum<=20);
+  right.window(100);assert(right.inspected&&!right.calculatorReady());
+  right.submit();assert(!right.answered);
+  right.update(calculatorPushDuration);assert(right.calculatorReady());
+  right.dial(sum);right.submit();assert(right.answered&&right.answerOk);
+  right.update(answerShowDuration);assert(right.phase==Entry&&right.correct);
+  Visit wrong;wrong.inShift=accountantTurn;wrong.problem();
+  wrong.window(100);wrong.update(calculatorPushDuration);
+  wrong.dial(wrong.answer()+1);wrong.submit();wrong.update(answerShowDuration);
+  assert(wrong.phase==Refused&&!wrong.correct);
+ }
  checkLookControls();
  puts("PASS: 25 IDs; partial vs full closure; one admit; plate guard; pre-service cleanliness; one payment; skips");
 }

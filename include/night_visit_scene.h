@@ -36,7 +36,7 @@ static void floorShadow(GFXcanvas1& c,int x,int foot,int w,Box clip){
 
 static void rearGuest(GFXcanvas1& c,const Visit& v,int x,int foot,int h,
                       float stride,float walking,int light,Box clip=screen,int nod=0){
- const auto& guest=NightArt::visitors[v.id];
+ const auto& guest=NightUI::guestArt(v);
  const auto& art=guest.back;
  const bool stepping=guest.motion==0||guest.motion==3;
  const float swing=sinf(stride);
@@ -258,7 +258,7 @@ static void table(GFXcanvas1& c,const Visit& v){
  if(v.phase==Night::Choose||eating){
   const float sit=stage(action,0,.25f);
   const float exit=stage(action,.62f,.99f);
-  const auto& back=NightArt::visitors[v.id].back;
+  const auto& back=NightUI::guestArt(v).back;
   const int standingHeight=max(272,192*back.h/back.w);
   const int waitX=min(94,plateGrip.x-9-standingHeight*back.w/back.h/2);
   const int x=mix(mix(mix(-164,waitX,arrival),plateCenter.x,sit),500,exit);
@@ -267,7 +267,7 @@ static void table(GFXcanvas1& c,const Visit& v){
   const int closeTop=max(screen.b-h*3/5,mix(mix(69,60,arrival),18,sit));
   // The wide-brimmed guest's thin neck would leave the center of the table exposed.
   constexpr uint8_t wideBrimGuest=20;
-  const int top=closeTop+mix(0,14,exit)+(v.id==wideBrimGuest?mix(0,39,sit):0);
+  const int top=closeTop+mix(0,14,exit)+(v.id==wideBrimGuest&&!v.accountant()?mix(0,39,sit):0);
   const float bite=stage(action,.25f,.35f)*(1-stage(action,.36f,.45f));
   const float chew=stage(action,.44f,.51f)*(1-stage(action,.52f,.62f));
   const int nod=mix(0,12,bite)+mix(0,8,chew);
