@@ -2,12 +2,26 @@
 #include <driver/spi_master.h>
 #include <driver/gpio.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
+#include <atomic>
 // GFX drawing stays on the game core; only the I/O worker touches SPI.
+// Every draw marks the 16-row bands it touched; the worker sends only those bands,
+// and within a band only the columns that differ from what the panel already shows.
+// No lock is needed: a pixel the worker reads mid-draw is sent again, because
+// the draw marks its band after writing and the worker clears the mark before reading.
 class P4Display : public GFXcanvas16 {
+public:
+  static constexpr int W=320,H=240,BAND=16,BANDS=H/BAND;
+private:
   spi_device_handle_t dev=nullptr;
   uint16_t *previous=nullptr,*dma=nullptr;
-  portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
-  int band=0; bool valid[30]={};
+  std::atomic<uint32_t> dirty{(1u<<BANDS)-1};
+  int band=0; bool valid[BANDS]={};
+  void mark(int y0,int y1){
+    if(y1<y0){int t=y0;y0=y1;y1=t;}
+    if(y1<0||y0>=H)return;if(y0<0)y0=0;if(y1>=H)y1=H-1;
+    const int a=y0/BAND,b=y1/BAND;dirty.fetch_or(((2u<<b)-1)&~((1u<<a)-1));
+  }
   static void IRAM_ATTR dc(spi_transaction_t* t){gpio_set_level((gpio_num_t)TFT_DC,(intptr_t)t->user);}
   bool send(bool data,const uint8_t* bytes,size_t size){
     if(!size)return true;
@@ -24,13 +38,19 @@ public:
   P4Display():GFXcanvas16(320,240,false){}
   static uint16_t color565(uint8_t r,uint8_t g,uint8_t b){return ((r&248)<<8)|((g&252)<<3)|(b>>3);}
   void begin(uint32_t hz){
-    buffer=(uint16_t*)heap_caps_calloc(320*240,2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);buffer_owned=true;
-    previous=(uint16_t*)heap_caps_calloc(320*240,2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    dma=(uint16_t*)heap_caps_malloc(320*8*2,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL);
+    dma=(uint16_t*)heap_caps_malloc(W*BAND*2,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL);
+    // The frame every screen draws into lives in fast internal RAM when that still leaves
+    // 128 KB for stacks, audio and SD; otherwise in PSRAM, which is much slower to write.
+    if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)>=W*H*2+128*1024)
+      buffer=(uint16_t*)heap_caps_calloc(W*H,2,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    if(!buffer)buffer=(uint16_t*)heap_caps_calloc(W*H,2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    buffer_owned=true;
+    previous=(uint16_t*)heap_caps_calloc(W*H,2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    Serial.printf("Display frame in %s RAM, internal free %u\n",esp_ptr_external_ram(buffer)?"PSRAM":"internal",unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
     if(!buffer||!previous||!dma){Serial.println("Display allocation failed");return;}
     pinMode(TFT_DC,OUTPUT);pinMode(TFT_RST,OUTPUT);pinMode(TFT_BL,OUTPUT);digitalWrite(TFT_BL,LOW);
     digitalWrite(TFT_RST,LOW);delay(20);digitalWrite(TFT_RST,HIGH);delay(150);
-    spi_bus_config_t bus={};bus.mosi_io_num=TFT_MOSI;bus.miso_io_num=-1;bus.sclk_io_num=TFT_SCK;bus.quadwp_io_num=-1;bus.quadhd_io_num=-1;bus.max_transfer_sz=320*8*2;
+    spi_bus_config_t bus={};bus.mosi_io_num=TFT_MOSI;bus.miso_io_num=-1;bus.sclk_io_num=TFT_SCK;bus.quadwp_io_num=-1;bus.quadhd_io_num=-1;bus.max_transfer_sz=W*BAND*2;
     if(spi_bus_initialize(SPI2_HOST,&bus,SPI_DMA_CH_AUTO)!=ESP_OK)return;
     spi_device_interface_config_t cfg={};cfg.clock_speed_hz=hz;cfg.spics_io_num=TFT_CS;cfg.queue_size=2;cfg.pre_cb=dc;
     if(spi_bus_add_device(SPI2_HOST,&cfg,&dev)!=ESP_OK)return;
@@ -47,38 +67,63 @@ public:
     command(0x11);delay(150);command(0x29);delay(150);ready=true;digitalWrite(TFT_BL,HIGH);
   }
   void setRotation(uint8_t){ /* Physical panel is fixed landscape, like existing UI. */ }
-  void drawPixel(int16_t x,int16_t y,uint16_t c) override {portENTER_CRITICAL(&mux);GFXcanvas16::drawPixel(x,y,c);portEXIT_CRITICAL(&mux);}
-  void drawFastHLine(int16_t x,int16_t y,int16_t w,uint16_t c) override {portENTER_CRITICAL(&mux);GFXcanvas16::drawFastHLine(x,y,w,c);portEXIT_CRITICAL(&mux);}
-  void drawFastVLine(int16_t x,int16_t y,int16_t h,uint16_t c) override {portENTER_CRITICAL(&mux);GFXcanvas16::drawFastVLine(x,y,h,c);portEXIT_CRITICAL(&mux);}
-  void fillRect(int16_t x,int16_t y,int16_t w,int16_t h,uint16_t c) override {for(int j=0;j<h;j++)drawFastHLine(x,y+j,w,c);}
-  void fillScreen(uint16_t c) override {fillRect(0,0,320,240,c);}
+  void drawPixel(int16_t x,int16_t y,uint16_t c) override {
+    if(x<0||y<0||x>=W||y>=H)return;buffer[y*W+x]=c;mark(y,y);
+  }
+  void drawFastHLine(int16_t x,int16_t y,int16_t w,uint16_t c) override {
+    if(y<0||y>=H||w<=0)return;if(x<0){w+=x;x=0;}if(x+w>W)w=W-x;if(w<=0)return;
+    uint16_t* p=buffer+y*W+x;for(int i=0;i<w;i++)p[i]=c;mark(y,y);
+  }
+  void drawFastVLine(int16_t x,int16_t y,int16_t h,uint16_t c) override {
+    if(x<0||x>=W||h<=0)return;if(y<0){h+=y;y=0;}if(y+h>H)h=H-y;if(h<=0)return;
+    uint16_t* p=buffer+y*W+x;for(int i=0;i<h;i++)p[i*W]=c;mark(y,y+h-1);
+  }
+  void fillRect(int16_t x,int16_t y,int16_t w,int16_t h,uint16_t c) override {
+    if(w<=0||h<=0)return;if(x<0){w+=x;x=0;}if(y<0){h+=y;y=0;}if(x+w>W)w=W-x;if(y+h>H)h=H-y;if(w<=0||h<=0)return;
+    for(int j=0;j<h;j++){uint16_t* p=buffer+(y+j)*W+x;for(int i=0;i<w;i++)p[i]=c;}mark(y,y+h-1);
+  }
+  void fillScreen(uint16_t c) override {fillRect(0,0,W,H,c);}
   void drawRGBBitmap(int16_t x,int16_t y,const uint16_t* p,int16_t w,int16_t h){
-    for(int j=0;j<h;j++){if(y+j<0||y+j>=240)continue;int left=x<0?-x:0,right=w;if(x+right>320)right=320-x;if(left>=right)continue;
-      portENTER_CRITICAL(&mux);memcpy(buffer+(y+j)*320+x+left,p+j*w+left,(right-left)*2);portEXIT_CRITICAL(&mux);}
+    const int left=x<0?-x:0,right=x+w>W?W-x:w;if(left>=right)return;
+    int top=H,bottom=-1;
+    for(int j=0;j<h;j++){if(y+j<0||y+j>=H)continue;memcpy(buffer+(y+j)*W+x+left,p+j*w+left,(right-left)*2);if(top>y+j)top=y+j;bottom=y+j;}
+    if(bottom>=top)mark(top,bottom);
   }
   void drawRGBBitmap(int16_t x,int16_t y,uint16_t* p,int16_t w,int16_t h){drawRGBBitmap(x,y,(const uint16_t*)p,w,h);}
-  // Called by core 0. DMA buffer is never changed until result is returned.
-  void flushBand(){
-    if(!ready)return;
-    int y=band*8,left=320,right=-1;
-    portENTER_CRITICAL(&mux);
-    for(int j=0;j<8;j++)for(int x=0;x<320;x++)if(!valid[band]||buffer[(y+j)*320+x]!=previous[(y+j)*320+x]){if(x<left)left=x;if(x>right)right=x;}
-    if(right>=left)for(int j=0;j<8;j++)for(int x=left;x<=right;x++){uint16_t c=buffer[(y+j)*320+x];dma[j*(right-left+1)+x-left]=(c>>8)|(c<<8);}
-    portEXIT_CRITICAL(&mux);
-    if(right>=left){
-      uint8_t xs[]={uint8_t(left>>8),uint8_t(left),uint8_t(right>>8),uint8_t(right)};
-      uint8_t ys[]={0,uint8_t(y),0,uint8_t(y+7)};
-      if(command(0x2A,xs,4)&&command(0x2B,ys,4)&&command(0x2C)){
-        spi_transaction_t tx={};tx.length=(right-left+1)*8*16;tx.tx_buffer=dma;tx.user=(void*)1;
-        if(spi_device_queue_trans(dev,&tx,portMAX_DELAY)==ESP_OK){spi_transaction_t* done=nullptr;
-          if(spi_device_get_trans_result(dev,&done,portMAX_DELAY)==ESP_OK){
-            for(int j=0;j<8;j++)for(int x=left;x<=right;x++){uint16_t c=dma[j*(right-left+1)+x-left];previous[(y+j)*320+x]=(c>>8)|(c<<8);}valid[band]=true;
-          }
-        }
-      }
+  bool pending() const {return dirty.load()!=0;}
+  // Called by core 0. Takes the next band marked dirty; true when it sent pixels.
+  bool flushBand(){
+    if(!ready)return false;
+    const uint32_t pending=dirty.load();
+    if(!pending)return false;
+    while(!(pending&(1u<<band)))band=(band+1)%BANDS;
+    const int index=band,y=index*BAND;band=(band+1)%BANDS;
+    dirty.fetch_and(~(1u<<index)); // Clear before reading, so a draw from now on marks it again.
+    // Narrow to the changed columns, comparing two pixels at a time.
+    int left=W,right=-1;
+    if(!valid[index]){left=0;right=W-1;}
+    else for(int j=0;j<BAND;j++){
+      const uint32_t* a=(const uint32_t*)(buffer+(y+j)*W);const uint32_t* b=(const uint32_t*)(previous+(y+j)*W);
+      int l=0;while(l<W/2&&a[l]==b[l])l++;if(l==W/2)continue;
+      int r=W/2-1;while(a[r]==b[r])r--;
+      if(2*l<left)left=2*l;if(2*r+1>right)right=2*r+1;
     }
-    band=(band+1)%30;
+    if(right<left)return false; // Redrawn with identical pixels: nothing to send.
+    const int w=right-left+1;
+    for(int j=0;j<BAND;j++){
+      const uint16_t* src=buffer+(y+j)*W+left;uint16_t* old=previous+(y+j)*W+left;uint16_t* out=dma+j*w;
+      for(int i=0;i<w;i++){const uint16_t c=src[i];old[i]=c;out[i]=__builtin_bswap16(c);}
+    }
+    uint8_t xs[]={uint8_t(left>>8),uint8_t(left),uint8_t(right>>8),uint8_t(right)};
+    uint8_t ys[]={0,uint8_t(y),0,uint8_t(y+BAND-1)};
+    bool ok=command(0x2A,xs,4)&&command(0x2B,ys,4)&&command(0x2C);
+    if(ok){
+      spi_transaction_t tx={};tx.length=w*BAND*16;tx.tx_buffer=dma;tx.user=(void*)1;spi_transaction_t* done=nullptr;
+      ok=spi_device_queue_trans(dev,&tx,portMAX_DELAY)==ESP_OK&&spi_device_get_trans_result(dev,&done,portMAX_DELAY)==ESP_OK;
+    }
+    if(ok)valid[index]=true;else{valid[index]=false;dirty.fetch_or(1u<<index);}
+    return true;
   }
-  void sleepPanel(bool sleep){if(!ready)return;digitalWrite(TFT_BL,LOW);command(sleep?0x28:0x11);if(sleep)command(0x10);else{delay(150);command(0x29);memset(valid,0,sizeof(valid));digitalWrite(TFT_BL,HIGH);}}
-  void copyFrame(uint16_t* dest){for(int y=0;y<240;y++){portENTER_CRITICAL(&mux);memcpy(dest+y*320,buffer+y*320,640);portEXIT_CRITICAL(&mux);}}
+  void sleepPanel(bool sleep){if(!ready)return;digitalWrite(TFT_BL,LOW);command(sleep?0x28:0x11);if(sleep)command(0x10);else{delay(150);command(0x29);memset(valid,0,sizeof(valid));dirty=(1u<<BANDS)-1;digitalWrite(TFT_BL,HIGH);}}
+  void copyFrame(uint16_t* dest){memcpy(dest,buffer,W*H*2);}
 };

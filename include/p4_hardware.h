@@ -49,8 +49,9 @@ static void task(void*){
    if(now-angleAt>=4){angleAt=now;uint16_t value;bool ok=readAngle(value);int d=0;if(ok)d=angle.update(value,now);else angle.disconnect();
      portENTER_CRITICAL(&lock);state.magnet=ok;state.angle=angle.raw;state.degrees=angle.angleDegrees();state.speed=angle.speed;if(!gate)dial+=d;portEXIT_CRITICAL(&lock);}
    if(mpuOk&&now-sensorAt>=20){sensorAt=now;sensors_event_t a,g,t;mpu.getEvent(&a,&g,&t);portENTER_CRITICAL(&lock);state.accel=a;state.gyro=g;state.temp=t;portEXIT_CRITICAL(&lock);}
-   tft.flushBand();vTaskDelay(1);
- }
+   // Up to two bands (~4 ms at 40 MHz) between input polls; sleep a tick only when the screen is idle.
+   int sent=0;for(int i=0;i<P4Display::BANDS&&sent<2&&tft.pending();i++)if(tft.flushBand())sent++;
+   if(!sent)vTaskDelay(1); }
 }
 static void begin(){
  for(int p:pins)pinMode(p,INPUT_PULLUP);
