@@ -2,11 +2,15 @@
 #include <stdint.h>
 namespace Night {
 enum Phase { Door, Refused, Entry, Choose, Eating, Clear, Sweep, Hall, Rest };
+constexpr uint32_t tableArrivalDuration=480;
+constexpr uint32_t eatingDuration=1050;
 constexpr uint32_t plateLiftDuration=260;
+constexpr uint32_t sweepCleanAge=1200;
+constexpr uint32_t paymentContactAge=1820;
 struct Visit {
  Phase phase=Door;
  uint8_t id=0, shift=0, food=0, inShift=0, visits=0;
- uint32_t age=0, serial=0, liftAtSweep=0;
+ uint32_t age=0, serial=0, arrivalAtServe=0, liftAtSweep=0;
  int shutter=0, money=0;
  bool inspected=false, zoom=false, admitted=false, paid=false;
  bool dirty=false, wasClean=true, correct=false, served=false, plate=false;
@@ -34,6 +38,7 @@ struct Visit {
  void finishClosing(bool eligible){if(shutter==0)decide(false,eligible);}
  void serve(){
    if(phase!=Choose)return;
+   arrivalAtServe=age>tableArrivalDuration?tableArrivalDuration:age;
    served=true;plate=true;mutter=true;enter(Eating);
  }
  void remove(){if(phase==Clear&&plate){plate=false;age=0;}}
@@ -52,10 +57,10 @@ struct Visit {
    switch(phase){
     case Refused: if(age>=650||skip)next();break;
     case Entry: if(age>=1220||skip)enter(Choose);break;
-    case Eating: if(age>=1050){dirty=true;enter(Clear);}break;
-    case Sweep: if(age>=1200)dirty=false;if(age>=2100)enter(Hall);break;
+    case Eating: if(age>=eatingDuration){dirty=true;enter(Clear);}break;
+    case Sweep: if(age>=sweepCleanAge)dirty=false;if(age>=2100)enter(Hall);break;
     case Hall:
-      if(age>=1820||skip)pay();
+      if(age>=paymentContactAge||skip)pay();
       if(age>=3450||skip){++visits;if(visits%4==1)enter(Rest);else next();}
       break;
     case Rest: if(age>=1040||skip)next();break;

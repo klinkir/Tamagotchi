@@ -16,7 +16,7 @@ static uint16_t rawKeys(){uint16_t r=0;for(int i=0;i<8;i++)if(digitalRead(pins[i
 static Snapshot snapshot(){portENTER_CRITICAL(&lock);Snapshot s=state;portEXIT_CRITICAL(&lock);return s;}
 static bool take(uint16_t key){int i=0;while((1u<<i)!=key&&i<7)i++;portENTER_CRITICAL(&lock);bool v=presses[i]>0;if(v)--presses[i];portEXIT_CRITICAL(&lock);return v;}
 static void clear(){portENTER_CRITICAL(&lock);memset(presses,0,sizeof(presses));dial=nav=0;gate=true;portEXIT_CRITICAL(&lock);}
-static int menuDelta(){portENTER_CRITICAL(&lock);int d=dial/128;dial-=d*128;d+=nav;nav=0;portEXIT_CRITICAL(&lock);return d;}
+static int menuDelta(bool useDpad=true){portENTER_CRITICAL(&lock);int d=dial/128;dial-=d*128;if(useDpad)d+=nav;nav=0;portEXIT_CRITICAL(&lock);return d;}
 static float dialDelta(){portENTER_CRITICAL(&lock);float d=dial/128.0f;dial=nav=0;portEXIT_CRITICAL(&lock);return d;}
 static bool readAngle(uint16_t &angle){
  Wire.beginTransmission(0x36);Wire.write(0x0b);if(Wire.endTransmission(false))return false;

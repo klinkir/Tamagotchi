@@ -1,0 +1,111 @@
+#pragma once
+
+namespace NightSceneUI {
+enum class Icon { Eye, Eyes, Stalk, Gear, Helmet, Pair, Dial, Look, Enter, Reject, Serve, Lift, Brush, Pause, Resume, Leave };
+
+struct Mark {
+ GFXcanvas1& c;
+ int x,y,size;
+
+ int point(int v) const{return (v*size+8)/16;}
+ void line(int a,int b,int d,int e) const{c.drawLine(x+point(a),y+point(b),x+point(d),y+point(e),0);}
+ void box(int a,int b,int w,int h) const{c.fillRect(x+point(a),y+point(b),max(1,point(w)),max(1,point(h)),0);}
+ void circle(int a,int b,int r,bool fill=false) const{
+  if(fill)c.fillCircle(x+point(a),y+point(b),max(1,point(r)),0);
+  else c.drawCircle(x+point(a),y+point(b),max(1,point(r)),0);
+ }
+ void arrow(int a,int b,int d,int e) const{
+  line(a,b,d,e);
+  const int vx=(d>a)-(d<a),vy=(e>b)-(e<b);
+  line(d,e,d-3*vx+3*vy,e-3*vy-3*vx);
+  line(d,e,d-3*vx-3*vy,e-3*vy+3*vx);
+ }
+ void eye(int a,int b,int r) const{
+  line(a-r,b,a,b-r/2);line(a,b-r/2,a+r,b);
+  line(a+r,b,a,b+r/2);line(a,b+r/2,a-r,b);
+  circle(a,b,r>4?2:1,true);
+ }
+};
+
+static void icon(const Mark& m,Icon kind){
+ switch(kind){
+  case Icon::Eye:m.eye(8,8,7);break;
+  case Icon::Eyes:m.eye(8,4,4);m.eye(4,11,4);m.eye(12,11,4);break;
+  case Icon::Stalk:m.eye(4,4,4);m.eye(12,4,4);m.line(4,7,7,14);m.line(12,7,9,14);m.line(5,14,11,14);break;
+  case Icon::Gear:
+   m.circle(8,8,5);m.circle(8,8,2);
+   m.box(7,1,2,3);m.box(7,12,2,3);m.box(1,7,3,2);m.box(12,7,3,2);
+   m.line(3,3,5,5);m.line(11,11,13,13);m.line(11,5,13,3);m.line(3,13,5,11);break;
+  case Icon::Helmet:
+   m.circle(8,7,6);m.box(5,13,6,2);
+   m.line(4,5,12,5);m.line(4,5,4,9);m.line(12,5,12,9);m.line(4,9,12,9);break;
+  case Icon::Pair:
+   m.circle(4,5,2,true);m.circle(12,5,2,true);
+   m.box(1,9,6,5);m.box(9,9,6,5);break;
+  case Icon::Dial:m.circle(8,8,5);m.line(8,8,12,4);m.arrow(13,10,13,13);break;
+  case Icon::Look:m.box(6,1,4,14);m.box(1,6,14,4);break;
+  case Icon::Enter:m.line(8,2,14,2);m.line(14,2,14,14);m.line(8,14,14,14);m.arrow(1,8,11,8);break;
+  case Icon::Reject:m.line(4,4,12,12);m.line(12,4,4,12);break;
+  case Icon::Serve:m.circle(8,6,4);m.line(4,9,12,9);m.line(2,12,14,12);break;
+  case Icon::Lift:m.arrow(8,10,8,2);m.line(2,13,14,13);m.line(4,15,12,15);break;
+  case Icon::Brush:m.line(6,8,13,2);m.box(3,8,7,4);m.line(3,12,2,14);m.line(6,12,5,14);m.line(9,12,8,14);break;
+  case Icon::Pause:m.box(3,3,3,10);m.box(10,3,3,10);break;
+  case Icon::Resume:m.line(5,3,5,13);m.line(5,3,13,8);m.line(13,8,5,13);break;
+  case Icon::Leave:m.line(10,2,3,2);m.line(3,2,3,14);m.line(3,14,10,14);m.arrow(6,8,15,8);break;
+ }
+}
+
+static void panel(GFXcanvas1& c,int x,int y,int w,int h){
+ c.fillRoundRect(x,y,w,h,3,1);c.drawRoundRect(x,y,w,h,3,0);
+ c.fillCircle(x+4,y+4,1,0);c.fillCircle(x+w-5,y+h-5,1,0);
+}
+
+static void windowPlate(GFXcanvas1& c,const Night::Visit& v,int x,int y,int w,int h){
+ static constexpr Icon rules[]={Icon::Eye,Icon::Eyes,Icon::Stalk,Icon::Gear,Icon::Helmet,Icon::Pair};
+ panel(c,x,y,w,h);
+ const int size=h*2/3;
+ icon({c,x+w/8,y+(h-size)/2,size},rules[v.shift]);
+ c.drawFastVLine(x+w/2,y+5,h-10,0);
+ const auto action=v.phase==Night::Refused?Icon::Reject:!v.shutter?Icon::Dial:Icon::Look;
+ const bool canAdmit=v.inspected&&v.phase==Night::Door;
+ const int control=canAdmit?h*2/5:h*3/5;
+ icon({c,x+w*9/16,y+(h-control)/2,control},action);
+ if(canAdmit)icon({c,x+w*13/16,y+h/3,h/3},Icon::Enter);
+}
+
+static void tablePlate(GFXcanvas1& c,const Night::Visit& v){
+ constexpr int x=224,y=51,w=48,h=25;
+ panel(c,x,y,w,h);
+ const auto action=v.phase==Night::Choose?Icon::Dial:v.phase==Night::Eating?Icon::Serve:
+                   (v.phase==Night::Clear&&v.plate)?Icon::Lift:Icon::Brush;
+ icon({c,x+8,y+4,17},action);
+ c.drawCircle(x+35,y+12,5,0);
+ if(v.phase==Night::Eating||v.phase==Night::Sweep)c.fillCircle(x+35,y+12,3,0);
+ else {c.setTextSize(1);c.setTextColor(0,1);c.setCursor(x+33,y+9);c.print('A');}
+}
+
+static void cabinetDisplay(GFXcanvas1& c,const Night::Visit& v){
+ const bool receipt=v.paid&&v.age<Night::paymentContactAge+500;
+ char digits[8];
+ if(receipt&&v.correct&&v.served)snprintf(digits,sizeof(digits),"+%d",v.wasClean?2:1);
+ else if(receipt)strcpy(digits,"-");
+ else snprintf(digits,sizeof(digits),"%d",v.money);
+ c.fillRect(237,128,34,14,0);
+ c.drawRect(239,130,30,10,1);
+ c.setTextColor(1,0);c.setTextSize(1);
+ c.setCursor(254-int(strlen(digits))*3,132);c.print(digits);
+}
+
+static void pausePlate(GFXcanvas1& c){
+ constexpr int x=99,y=89,w=122,h=63;
+ c.fillRoundRect(x+4,y+5,w,h,4,0);
+ panel(c,x,y,w,h);
+ icon({c,150,95,20},Icon::Pause);
+ c.drawFastHLine(113,119,94,0);
+ icon({c,126,126,17},Icon::Resume);
+ icon({c,178,126,17},Icon::Leave);
+ c.drawCircle(117,134,6,0);c.drawCircle(169,134,6,0);
+ c.setTextColor(0,1);c.setTextSize(1);
+ c.setCursor(114,131);c.print('A');c.setCursor(166,131);c.print('B');
+}
+}

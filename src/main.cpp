@@ -37,6 +37,10 @@ static uint32_t pausedMs=0,clockHold=0;static volatile bool clockPaused=false;
 static unsigned long IRAM_ATTR gameMillis(){return clockPaused?clockHold:millis()-pausedMs;}
 static void gameDelay(unsigned long ms);
 static void systemService();
+static bool gamesMenuRequested = false;
+#ifdef REAL_P4
+static void runStandby();
+#endif
 static int activeGame=0,resumeMode=0;
 static uint8_t systemVolume=60;static bool systemMuted=false;
 struct CatoCheckpoint {float y=135,speed=0,pipeX=320;int32_t phase=0,score=0,kind=0,gap=112,best=0;uint32_t jumpAge=1000;};
@@ -197,6 +201,7 @@ void runSensor() {
 
   while (true) {
     delay(5);
+    if (gamesMenuRequested) break;
     bool k = confirmClick();
     bool b = backClick();
     if (k || b) break;
@@ -759,7 +764,7 @@ void runGame() {
     lastFrame = now;
     frameNo++;
     const bool click = confirmClick();
-    if (backClick()) break;
+    if (gamesMenuRequested || backClick()) break;
     if ((gmState == GM_PLAY || gmState == GM_RESULT) && !gmUpdateClock(now))
       continue;
     if (gmState == GM_TITLE) {
@@ -1049,6 +1054,7 @@ static int hmPick(const char* title, const char* const* names, int n) {
   unsigned long lastMove = 0;
   while (true) {
     delay(5);
+    if (gamesMenuRequested) return -1;
     int d = encDelta();
     if (d != 0 && millis() - lastMove > 150) {
       lastMove = millis();
@@ -1093,6 +1099,7 @@ static void hmStats() {
   backClick();
   while (true) {
     delay(20);
+    if (gamesMenuRequested) break;
     bool k = confirmClick();
     bool b = backClick();
     if (k || b) break;
@@ -1110,6 +1117,7 @@ static void hmEat() {
     if (t == 14) gameTone(BUZZER, 659, 60);
     if (t == 20) gameTone(BUZZER, 784, 120);
     delay(60);
+    if (gamesMenuRequested) break;
   }
 }
 
@@ -1126,6 +1134,7 @@ static void hmSleep() {
   int t = 0;
   while (true) {
     delay(60);
+    if (gamesMenuRequested) break;
     t++;
     hmDrawWolf(2, t);
     if (millis() - tEnergy > 800) {
@@ -1142,12 +1151,11 @@ static void hmSleep() {
 // ============ Главный экран: часть C (запуск) ============
 #include "flappy_game.h"
 
-#include "midnight_game.h"
 #include "night_game.h"
 #include "games_menu.h"
 
 void runHome() {
-  if(resumeMode){hmLoad();if(resumeMode==1)runGame();else if(resumeMode==2)runFlappyCato();else if(resumeMode==3)runMidnight();resumeMode=0;}
+  if(resumeMode){hmLoad();if(resumeMode==1)runGame();else if(resumeMode==2)runFlappyCato();resumeMode=0;}
   activeGame=0;
   hmCv = new GameCanvas16(HM_CW, HM_CH);
   if (hmCv == nullptr || hmCv->getBuffer() == nullptr) {
@@ -1165,7 +1173,7 @@ void runHome() {
   hmColors();
   hmLoad();
   hmMask = hmLowMask();
-  hmRedrawAll();
+  if (!gamesMenuRequested) hmRedrawAll();
   confirmClick();
   backClick();
   encDelta();
@@ -1175,7 +1183,8 @@ void runHome() {
 
   while (true) {
     unsigned long now = millis();
-    if (now - last < 30) { delay(1); continue; }
+    const bool fromStandby = gamesMenuRequested;
+    if (!fromStandby && now - last < 30) { delay(1); continue; }
     last = now;
 
     // выбор иконки энкодером
@@ -1191,11 +1200,9 @@ void runHome() {
     backClick();
 
     // кнопка 3: запускаем выбранное
-    if (confirmClick()) {
-      gameTone(BUZZER, 1047, 60);
-      if (hmSel == 0) {
-        hmEat();
-      } else if (hmSel == 1) {
+    if (fromStandby || confirmClick()) {
+      if (!fromStandby) gameTone(BUZZER, 1047, 60);
+      if (fromStandby || hmSel == 1) {
         delete hmCv;
         hmCv=nullptr;
         runGamesMenu();
@@ -1205,6 +1212,8 @@ void runHome() {
           hmCv=nullptr;
           return;
         }
+      } else if (hmSel == 0) {
+        hmEat();
       } else if (hmSel == 2) {
         hmSleep();
       } else if (hmSel == 3) {
@@ -1216,7 +1225,7 @@ void runHome() {
         else if (r == 1) { hmFood = 80; hmFun = 80; hmEnergy = 80; hmSave(); }
       }
       hmMask = hmLowMask();
-      hmRedrawAll();
+      if (!gamesMenuRequested) hmRedrawAll();
       confirmClick();
       backClick();
       encDelta();
@@ -1250,6 +1259,16 @@ void runHome() {
 }
 
 void loop() {
+#ifdef REAL_P4
+  static bool firstRun = true;
+  if (firstRun) {
+    firstRun = false;
+    if (!resumeMode && Hardware::running && tft.ready) {
+      hmLoad();
+      runStandby();
+    }
+  }
+#endif
   runHome();
 }
 

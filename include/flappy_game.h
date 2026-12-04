@@ -132,7 +132,7 @@ static void runFlappyCato(){
   for(;;){
     delay(1);
     unsigned long now=millis();
-    if(backClick())break;
+    if(gamesMenuRequested||backClick())break;
     bool click=false;
 #if defined(ARDUINO_ARCH_ESP32) && !defined(REAL_P4)
     portENTER_CRITICAL(&catoInputMux);

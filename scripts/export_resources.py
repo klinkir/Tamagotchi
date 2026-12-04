@@ -9,6 +9,7 @@ def array(file,name,width):
 def write(name,data):
  (out/(name+'.tgr')).write_bytes(struct.pack('<III',0x31524754,len(data),zlib.crc32(data))+data)
 write('pour_cover',array('games_menu_art.h','pour',2));write('cato_cover',array('games_menu_art.h','cato',2))
+write('night_visitors_cover',array('games_menu_art.h','nightVisitors',2))
 write('cato_backdrop',array('flappy_scene.h','backdrop',1));write('cato_title',array('flappy_scene.h','title',1))
 write('cato_motion',b''.join(array('flappy_motion.h',k+str(i),1) for i in range(64) for k in ['bits','mask']))
 print('Exported',len(list(out.glob('*.tgr'))),'validated resource files')

@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,26 +42,59 @@ EYES = [
 MOUTHS = [
     [(111, 133, 15, 9)], [(96, 125, 35, 14)], [(158, 134, 28, 12)],
     [(107, 123, 42, 14)], [(105, 119, 12, 9)], [(169, 111, 20, 9)],
-    [(95, 90, 26, 12)], [(112, 121, 32, 8)], [(113, 123, 18, 13)],
+    [(98, 108, 32, 12)], [(112, 121, 32, 8)], [(113, 123, 18, 13)],
     [(98, 133, 32, 12)], [(95, 138, 38, 12)], [(94, 122, 25, 10)],
     [(71, 108, 12, 10), (135, 98, 23, 12)], [(94, 141, 13, 9)],
     [(96, 129, 13, 10)], [(100, 149, 20, 9)], [(57, 124, 35, 16)],
-    [(100, 69, 23, 13)], [(93, 122, 22, 12)], [(92, 146, 32, 9)],
+    [(100, 69, 23, 13)], [(93, 122, 22, 12)], [(92, 150, 32, 9)],
     [(101, 99, 23, 10)], [], [(78, 138, 16, 10), (145, 144, 11, 7)],
     [(92, 143, 25, 12)], [(141, 120, 17, 7)],
 ]
+SAMPLE_RATE = 16000
+VOICE_FRAME_MS = 50
+CYCLOPS_EYE = [(35, 104), (52, 96), (88, 84), (111, 76), (128, 76),
+               (129, 89), (124, 105), (112, 117), (99, 123),
+               (77, 125), (57, 120), (44, 112)]
 
 
-def eye_lids(image, visitor):
+def half_lid(image, visitor, l, t, r, b):
+    draw = ImageDraw.Draw(image)
+    if visitor == 8:  # A shutter travels inside each mechanical eye frame.
+        edge = (t + b) // 2 + 1
+        draw.rectangle((l + 1, t + 3, r - 1, edge), fill=0)
+        draw.line((l + 3, edge, r - 3, edge), fill=1)
+        return
+
+    eye = Image.new('L', image.size)
+    shape = ImageDraw.Draw(eye)
+    if visitor == 3:
+        shape.polygon(CYCLOPS_EYE, fill=255)
+        edge = [(35, 107), (55, 107), (80, 102), (104, 96), (129, 88)]
+    else:
+        shape.ellipse((l, t, r, b), fill=255)
+        edge = [(l + round((r-l) * x), t + round((b-t) * y))
+                for x, y in [(0, .39), (.2, .54), (.4, .61), (.6, .61), (.8, .54), (1, .39)]]
+
+    upper = Image.new('L', image.size)
+    ImageDraw.Draw(upper).polygon([*edge, (edge[-1][0], t), (edge[0][0], t)], fill=255)
+    stroke = Image.new('L', image.size)
+    ImageDraw.Draw(stroke).line(edge, fill=255, width=2)
+    lid = 0 if visitor == 20 else 1  # The lid is dark inside the mouth.
+    image.paste(lid, mask=ImageChops.multiply(eye, upper))
+    image.paste(1 - lid, mask=ImageChops.multiply(eye, stroke))
+
+
+def eye_lids(image, visitor, half=False):
     draw = ImageDraw.Draw(image)
     for l, t, r, b in EYES[visitor - 1]:
+        if half:
+            half_lid(image, visitor, l, t, r, b)
+            continue
         if visitor == 8:  # Both mechanical shutters close within their frames.
             draw.rectangle((l + 1, t + 3, r - 1, b - 1), fill=0)
             draw.line((l + 3, t + 4, r - 3, t + 4), fill=1)
         elif visitor == 3:  # Follow the slanted upper lid across the whole iris.
-            draw.polygon([(35, 104), (52, 96), (88, 84), (111, 76), (128, 76),
-                          (129, 89), (124, 105), (112, 117), (99, 123),
-                          (77, 125), (57, 120), (44, 112)], fill=1)
+            draw.polygon(CYCLOPS_EYE, fill=1)
             draw.arc((35, 80, 128, 124), 15, 164, fill=0, width=2)
         elif visitor == 20:  # The eye sits inside the open mouth.
             draw.ellipse((l, t, r, b), fill=0)
@@ -71,14 +104,21 @@ def eye_lids(image, visitor):
             draw.arc((l + 1, t + 1, r - 1, b - 3), 17, 163, fill=0, width=2)
 
 
-def speech(image, visitor):
+def speech(image, visitor, half=False):
     draw = ImageDraw.Draw(image)
     for x, y, w, h in MOUTHS[visitor - 1]:
+        if half:
+            w, h = round(w * .78), round(h * .48)
+            if visitor == 20:  # Start at the lower teeth, away from the eye.
+                y -= 2
         draw.ellipse((x - w // 2, y - h // 2, x + w // 2, y + h // 2), fill=0)
-        if w > 19 and h >= 10:
+        if not half and w > 19 and h >= 10:
             draw.arc((x - w // 3, y - h // 4, x + w // 3, y + h // 3), 35, 145, fill=1)
-    if visitor == 22:
-        draw.line((42, 65, 47, 58), fill=1, width=2)
+    if visitor == 22:  # Speech makes the existing visor reflection flare.
+        if half:
+            draw.line((40, 66, 47, 57), fill=1, width=3)
+        else:
+            draw.line((38, 67, 49, 54), fill=1, width=4)
 
 
 def packed_rows(out, symbol, pixels):
@@ -89,7 +129,7 @@ def packed_rows(out, symbol, pixels):
 
 
 def facial_patches(out):
-    rows = []
+    rows = {False: [], True: []}
     table_masks = []
     for visitor in range(1, 26):
         rgba = Image.open(ART / f'portrait{visitor}.png').convert('RGBA')
@@ -104,42 +144,56 @@ def facial_patches(out):
         table_mask = (np.asarray(padded)[1:-1, 1:-1] != 2) & opaque
         table_masks.append(f'table{visitor}')
         packed_rows(out, table_masks[-1], table_mask)
-        patches = []
-        for name, edit in [('blink', eye_lids), ('talk', speech)]:
-            frame = Image.fromarray(base.astype('uint8'))
-            edit(frame, visitor)
-            delta = (base ^ (np.asarray(frame) != 0)) & opaque
-            ys, xs = np.nonzero(delta)
-            if not len(xs):
-                assert visitor == 22 and name == 'blink'
-                patches.append('{}')
-                continue
-            x, y, r, b = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
-            symbol = f'{name}{visitor}'
-            packed_rows(out, symbol, delta[y:b, x:r])
-            patches.append(f'{{{x},{y},{r-x},{b-y},{symbol}}}')
-        rows.append(' {' + ','.join(patches) + '},\n')
-    out.write('static constexpr Patch patches[25][2] = {\n' + ''.join(rows) + '};\n')
+        for half, group in rows.items():
+            patches = []
+            for name, edit in [('blink', eye_lids), ('talk', speech)]:
+                frame = Image.fromarray(base.astype('uint8'))
+                edit(frame, visitor, half)
+                delta = (base ^ (np.asarray(frame) != 0)) & opaque
+                ys, xs = np.nonzero(delta)
+                if not len(xs):
+                    assert visitor == 22 and name == 'blink', (visitor, name, half)
+                    patches.append('{}')
+                    continue
+                x, y, r, b = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+                symbol = f'{name}{"Half" if half else ""}{visitor}'
+                packed_rows(out, symbol, delta[y:b, x:r])
+                patches.append(f'{{{x},{y},{r-x},{b-y},{symbol}}}')
+            group.append(' {' + ','.join(patches) + '},\n')
+    out.write('static constexpr Patch patches[25][2] = {\n' + ''.join(rows[False]) + '};\n')
+    out.write('static constexpr Patch partialPatches[25][2] = {\n' + ''.join(rows[True]) + '};\n')
     out.write('static const uint8_t* const tableMasks[25] = {\n ' + ','.join(table_masks) + '\n};\n')
 
 
 def voice_envelopes(out):
-    # The P4 playback rate is 16 kHz. One envelope bit covers 100 ms.
+    # Quantize short RMS windows with thresholds relative to each recording's
+    # loud syllables. Leave low-energy windows closed, including short pauses.
     pcm = (ROOT / 'include/night_audio.h').read_text(encoding='utf-8')
     clips = dict(re.findall(r'(v\d+_\w+)\[\] PROGMEM=\{([^}]+)\}', pcm))
     assert len(clips) == 75
-    out.write('static constexpr Envelope voices[25][3] = {\n')
+    window = SAMPLE_RATE * VOICE_FRAME_MS // 1000
+    packed = []
+    rows = []
     for visitor in range(1, 26):
         entries = []
         for kind in ['greeting', 'mutter', 'refusal']:
             samples = np.fromstring(clips[f'v{visitor}_{kind}'].strip().rstrip(','), sep=',', dtype=np.float64)
-            rms = [np.sqrt(np.mean(samples[i:i + 1600] ** 2)) for i in range(0, len(samples), 1600)]
-            threshold = max(200, max(rms) * 0.22)
-            mask = sum(1 << i for i, level in enumerate(rms) if level >= threshold)
-            assert 0 < len(rms) <= 32 and mask
-            entries.append(f'{{{(len(samples)+15)//16},0x{mask:x}u}}')
-        out.write(' {' + ','.join(entries) + '},\n')
+            rms = [np.sqrt(np.mean(samples[i:i + window] ** 2)) for i in range(0, len(samples), window)]
+            loud = np.quantile(rms, .9)
+            levels = [0 if level < max(200, loud * .16) else 1 if level < loud * .68 else 2
+                      for level in rms]
+            duration = (len(samples) * 1000 + SAMPLE_RATE - 1) // SAMPLE_RATE
+            assert 0 < duration <= 65535 and len(packed) <= 65535 and any(levels)
+            entries.append(f'{{{duration},{len(packed)}}}')
+            for start in range(0, len(levels), 4):
+                packed.append(sum(level << (2*i) for i, level in enumerate(levels[start:start + 4])))
+        rows.append(' {' + ','.join(entries) + '},\n')
+    out.write(f'static constexpr uint32_t mouthFrameMs = {VOICE_FRAME_MS};\n')
+    out.write('static const uint8_t voiceMouthLevels[] = {\n')
+    for start in range(0, len(packed), 16):
+        out.write(' ' + ','.join(map(str, packed[start:start + 16])) + ',\n')
     out.write('};\n')
+    out.write('static constexpr Envelope voices[25][3] = {\n' + ''.join(rows) + '};\n')
 
 
 if __name__ == '__main__':

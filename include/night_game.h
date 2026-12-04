@@ -2,13 +2,21 @@
 #include "night_core.h"
 #include "night_art.h"
 #include "night_face.h"
+#include "night_scene_ui.h"
 #ifdef REAL_P4
 #include "night_audio.h"
 #endif
 namespace NightUI {
+static void present(GFXcanvas1&c,GFXcanvas1&previous,uint16_t*strip,bool first){
+ const uint8_t*src=c.getBuffer();uint8_t*old=previous.getBuffer();
+ for(int y=0;y<240;y+=8){int left=40,right=-1;for(int row=0;row<8;row++)for(int col=0;col<40;col++)if(first||src[(y+row)*40+col]!=old[(y+row)*40+col]){if(col<left)left=col;if(col>right)right=col;}
+  if(right<left)continue;int width=(right-left+1)*8;int at=0;
+  for(int row=0;row<8;row++)for(int col=left;col<=right;col++){uint8_t b=src[(y+row)*40+col];for(int bit=128;bit;bit>>=1)strip[at++]=(b&bit)?0xe739:0x1082;}
+  tft.drawRGBBitmap(left*8,y,strip,width,8);memcpy(old+y*40,src+y*40,320);
+ }
+}
 using namespace Night;
 using namespace NightArt;
-static const char* rules[]={"ONE TRUE EYE","MANY EYES","EYES ON STALKS","MECHANICAL","PROTECTED HEAD","ARRIVE AS TWO"};
 static float clamp01(float v){return v<0?0:v>1?1:v;}
 static float ease(float t){t=clamp01(t);return t*t*(3-2*t);}
 static int mix(int a,int b,float t){return lroundf(a+(b-a)*t);}
@@ -38,172 +46,31 @@ static void sprite(GFXcanvas1& c,const Sprite& s,int x,int y,int w,int h,Box cli
  }
 }
 static void bg(GFXcanvas1& c,const Sprite& s){sprite(c,s,0,0,320,240);}
-static void portrait(GFXcanvas1& c,uint8_t id,Box window,NightFace::Pose face,bool atTable=false){
- auto p=visitors[id].portrait;
- if(atTable)p.mask=NightFace::tableMasks[id];
- const auto& patches=NightFace::patches[id];
- const int w=min(window.r-window.l,p.w*(window.b-window.t)/p.h);
- const int h=w*p.h/p.w;
- const auto* lids=face.blink&&patches[0].bits?&patches[0]:nullptr;
- const auto* mouth=face.talk?&patches[1]:nullptr;
- sprite(c,p,(window.l+window.r-w)/2,window.b-h,w,h,window,lids,mouth);
+static const NightFace::Patch* visitorLids(uint8_t id,NightFace::Pose face){
+ return NightFace::lidPatch(id,face);
 }
-static void caption(GFXcanvas1& c,const char* label,int y=226){
- c.fillRect(0,y-2,320,240-y+2,0);
- c.setCursor(6,y);c.setTextSize(1);c.setTextColor(1);c.print(label);
+static const NightFace::Patch* visitorMouth(uint8_t id,NightFace::Pose face){
+ return NightFace::mouthPatch(id,face);
 }
 static void cover(GFXcanvas1& c){
- bg(c,city);
- c.fillRect(62,54,196,45,0);c.setCursor(82,69);
- c.setTextColor(1);c.setTextSize(2);c.print("NIGHT VISITORS");
+ bg(c,NightArt::cover);
 }
-static float gait(const Visit& v,float t){
- float s=sinf(t*0.021f+v.id);
- switch(visitors[v.id].motion){
-  case 1:return fabsf(s)*5;
-  case 2:return fabsf(sinf(t*.012f))*1.5f;
-  case 3:return s>0?1:0;
-  case 4:return fabsf(s)*1.5f;
-  case 5:return 0;
-  default:return fabsf(s)*2;
- }
 }
-static void rear(GFXcanvas1& c,const Visit& v,int x,int foot,int h,Box clip=screen){
- auto& s=visitors[v.id].back;int w=h*s.w/s.h;
- sprite(c,s,x-w/2,foot-h-int(gait(v,v.age)),w,h,clip);
-}
-static void tentacle(GFXcanvas1& c,int root,int x,int y,int direction){
- for(int i=0;i<=36;i++){
-  float u=i/36.0f;
-  int cx=mix(root,x,u)+int(sinf(u*3.14159f)*direction*17);
-  int cy=mix(241,y,u)-int(sinf(u*3.14159f)*20);
-  int r=mix(10,3,u);
-  c.fillCircle(cx,cy,r+1,0);c.fillCircle(cx,cy,r,1);
-  if(i%6==3)c.drawCircle(cx,cy,2,0);
- }
-}
-static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,NightFace::Pose face={}){
- char line[64];
+
+#include "night_window_scene.h"
+#include "night_visit_scene.h"
+
+namespace NightUI {
+static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,
+                 NightFace::Pose face={},float look=0,float tilt=0){
  switch(v.phase){
-  case Door:case Refused:{
-   const float zoom=ease(camera);
-   // Both approved views share visitor state. Ordered dissolve avoids a geometry jump.
-   bg(c,overview);
-   if(zoom>=1)bg(c,closeup);
-   else if(zoom>0){
-    static const int order[4]={0,2,3,1};
-    int count=int(zoom*4+.5f);
-    for(int y=0;y<240;y++)for(int x=0;x<320;x++)
-     if(order[(x&1)+2*(y&1)]<count)c.drawPixel(x,y,pixelBit(closeup.bits,40,x,y));
-   }
-   Box window={mix(49,12,zoom),mix(61,21,zoom),mix(270,308,zoom),mix(155,223,zoom)};
-   c.fillRect(window.l,window.t,window.r-window.l,window.b-window.t,0);
-   portrait(c,v.id,window,v.phase==Door?face:NightFace::Pose{});
-   int height=window.b-window.t;
-   int exposed=(height+3)*(100-v.shutter)/100;
-   if(exposed>0){
-    // Coverage belongs to the panel mask, never to its rectangular bounding box.
-    sprite(c,shutter,window.l-3,window.t+exposed-height-6+shake,window.r-window.l+6,height+6,window);
-   }
-   snprintf(line,sizeof(line),"RULE: %s   COINS: %d",rules[v.shift],v.money);
-   caption(c,line,216);
-   c.setCursor(6,231);
-#ifdef REAL_P4
-   c.print("DIAL: WINDOW  UP: ZOOM  A: ADMIT  B: PAUSE");
-#else
-   c.print("DIAL: WINDOW  BTN2: ZOOM  A: ADMIT  B: PAUSE");
-#endif
-   break;
-  }
-  case Entry:{
-   bg(c,city);
-   constexpr Box portal={141,65,257,204};
-   float open=ease((float(v.age)-160)/180)*(1-ease((float(v.age)-860)/200));
-   float walk=ease((float(v.age)-340)/520);
-   c.fillRect(portal.l,portal.t,portal.r-portal.l,portal.b-portal.t,1);
-   if(v.age<860){
-    Box clip=walk>.7f?portal:screen;
-    rear(c,v,mix(98,198,walk),mix(218,202,walk),mix(119,30,walk),clip);
-   }
-   int w=mix(116,17,open);
-   // Fixed hinge, free edge retreats into the room: project the panel by columns.
-   for(int col=0;col<w;col++){
-    float u=float(col)/max(1,w-1);
-    int inset=int(open*(1-u)*11);
-    int sx=col*panel.w/w;
-    for(int dy=0;dy<139-2*inset;dy++){
-     int sy=dy*panel.h/(139-2*inset);
-     c.drawPixel(257-w+col,65+inset+dy,pixelBit(panel.bits,(panel.w+7)/8,sx,sy));
-    }
-   }
-   if(v.age>=860&&open<.1f) sprite(c,panel,141,65,116,139,portal);
-   break;
-  }
-  case Choose:case Eating:case Clear:case Sweep:{
-   bg(c,table);
-   portrait(c,v.id,Box{78,1,242,90},face,true);
-   bool wiping=v.phase==Sweep;
-   float sweep=ease((float(v.age)-200)/1000);
-   float progress=sweep*(1-ease((float(v.age)-1200)/700));
-   if(v.dirty)for(int i=0;i<28;i++){
-     int x=35+(i*71)%251,y=103+(i*31)%76;
-     if(!wiping||y>92+90*sweep)c.fillCircle(x,y,i%3==0?2:1,0);
-   }
-   int bw=mix(250,310,wiping?progress:0),by=mix(79,171,wiping?progress:0);
-   sprite(c,brush,160-bw/2,by-13,bw,18);
-   if(wiping||(v.phase==Clear&&!v.plate)){
-    float lift=ease(float(v.age+(wiping?v.liftAtSweep:0))/plateLiftDuration);
-    int py=mix(151,66,lift);
-    tentacle(c,63,mix(122,71,lift),py,-1);
-    sprite(c,plate,mix(136,47,lift),py-22,48,22);
-   }
-   if(v.phase==Choose||v.plate){
-    auto& dish=v.phase==Clear?plate:foods[v.food];
-    int y=151;
-    if(v.phase==Eating){
-     float t=ease(float(v.age)/260);
-     tentacle(c,251,mix(241,160+dish.w/2-2,t),mix(221,y,t),1);
-    }
-    sprite(c,dish,160-dish.w/2,y-dish.h,dish.w,dish.h);
-   }
-   caption(c,v.phase==Choose?"DIAL: MEAL   A: SERVE":v.phase==Eating?"SERVING":
-     v.phase==Clear?(v.plate?"A: PICK UP PLATE":"A: SWEEP"):"CLEANING");
-   break;
-  }
-  case Hall:{
-   bg(c,hall);
-   float enter=ease(v.age/1400.0f),leave=ease((float(v.age)-2050)/1400);
-   int x=mix(mix(134,217,enter),160,leave);
-   int y=mix(mix(259,192,enter),140,leave);
-   rear(c,v,x,y,mix(mix(118,71,enter),32,leave));
-   // Paint the front of the donation box over the passerby.
-   sprite(c,hall,0,0,320,240,Box{235,115,279,186});
-   if(v.correct&&v.served&&v.age>=1400&&v.age<1820){
-    float p=(v.age-1400)/420.0f;
-    const auto& s=(v.age/80)&1?coin:edge;
-    sprite(c,s,mix(214,253,p)-5,mix(135,118,p)-int(25*sinf(p*3.14159f)),s.w,s.h);
-   }
-   if(v.paid)caption(c,v.correct?(v.wasClean?"+2 COINS":"+1 COIN"):"NO DONATION");
-   break;
-  }
-  case Rest:{
-   bg(c,sweat);
-   float lift=ease((float(v.age)-160)/280)*(1-ease((float(v.age)-590)/270));
-   if(lift>0.001f)tentacle(c,237,mix(237,208,lift),mix(240,77,lift),1);
-   if(v.age<535){c.fillTriangle(201,55,197,62,205,62,0);c.fillCircle(201,62,4,0);c.drawPixel(200,61,1);}
-   else if(v.age<675){
-    int distance=(v.age-535)/27;
-    c.drawPixel(210+distance,60-distance,1);
-    c.drawPixel(212+distance,66+distance,1);
-   }
-   break;
-  }
+  case Door:case Refused:NightWindow::draw(c,v,camera,look,tilt,shake,face);break;
+  case Entry:NightVisitScene::entry(c,v);break;
+  case Choose:case Eating:case Clear:case Sweep:NightVisitScene::table(c,v);break;
+  case Hall:NightVisitScene::hall(c,v);break;
+  case Rest:NightVisitScene::rest(c,v);break;
  }
- if(paused){
-  c.fillRect(48,87,224,64,0);c.drawRect(48,87,224,64,1);
-  c.setCursor(62,101);c.setTextSize(2);c.setTextColor(1);c.print("PAUSED");
-  c.setTextSize(1);c.setCursor(62,130);c.print("A: RESUME     B: EXIT");
- }
+ if(paused)NightSceneUI::pausePlate(c);
 }
 #ifndef NIGHT_RENDER_TEST
 #ifdef REAL_P4
@@ -224,6 +91,9 @@ static void load(Visit& v){
 #endif
 }
 #ifndef NIGHT_RENDER_TEST
+#ifndef REAL_P4
+static bool nightOwnsDpad=false;
+#endif
 static void runNightVisitors(){
  using namespace NightUI;
  Visit v;load(v);
@@ -231,22 +101,35 @@ static void runNightVisitors(){
  GameCanvas1 canvas(320,240),previous(320,240);
  GameCanvas16 band(320,8);
  if(!canvas.getBuffer()||!previous.getBuffer()||!band.getBuffer())return;
- bool first=true,paused=false,zoomHeld=false;
+ bool first=true,paused=false;
+#ifdef REAL_P4
+ float angleRemainder=0;
+#else
+ bool zoomHeld=false;
+ nightOwnsDpad=true;
+#endif
  uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0;
  face.reset(v.id,last);
- float camera=0,angleRemainder=0,shutterDisplay=0;
+ NightWindow::Motion camera,shutterDisplay,look,tilt;
+ int gazeX=0,gazeY=0;
+ uint32_t gazeHeld=0;
  confirmClick();backClick();encDelta();
  while(true){
   delay(2);
+  if(gamesMenuRequested){save(v);break;}
   uint32_t now=millis(),dt=now-last;last=now;
   bool a=confirmClick(),b=backClick();
 #ifdef REAL_P4
-  bool zoom=Hardware::take(Controls::Up)||Hardware::take(Controls::Down);
+  const bool zoom=false;
+  const auto controls=Hardware::snapshot();
+  const int lookDirection=controls.x,tiltDirection=controls.y;
   float raw=Hardware::dialDelta();
   angleRemainder+=raw*(v.phase==Door?8:1);
   int d=int(angleRemainder);angleRemainder-=d;
 #else
   bool held=digitalRead(BTN2)==LOW,zoom=held&&!zoomHeld;zoomHeld=held;
+  const int lookDirection=int(digitalRead(DPAD_RIGHT)==LOW)-int(digitalRead(DPAD_LEFT)==LOW);
+  const int tiltDirection=int(digitalRead(DPAD_DOWN)==LOW)-int(digitalRead(DPAD_UP)==LOW);
   int d=encDelta();if(v.phase==Door)d*=8;
 #endif
   bool eligible=(visitors[v.id].tags&(1<<v.shift))!=0;
@@ -255,11 +138,12 @@ static void runNightVisitors(){
   else{
    face.advance(dt);
    Phase before=v.phase;
+   const bool wasPaid=v.paid;
    if(before==Door){
     v.window(d);
-    const float amount=dt*0.65f;
-    shutterDisplay+=constrain(float(v.shutter)-shutterDisplay,-amount,amount);
-    if(shutterDisplay<=0)v.finishClosing(eligible);
+    shutterDisplay.move(v.shutter,dt,75.0f,.15f);
+    if(shutterDisplay.value<=0){shutterDisplay={};v.finishClosing(eligible);}
+    else if(shutterDisplay.value>=100)shutterDisplay={100,0};
     if(zoom&&v.shutter>0)v.zoom=!v.zoom;
     if(a&&v.shutter>=34)v.decide(true,eligible);
    }else if(before==Choose){
@@ -268,13 +152,15 @@ static void runNightVisitors(){
     if(v.plate)v.remove();else v.sweep();
    }
    if(before==v.phase)v.update(dt,a&&(before==Entry||before==Hall||before==Rest||before==Refused));
-   if(before!=Door&&v.phase==Door){save(v);nextKnock=0;shutterDisplay=0;face.reset(v.id,now);}
+   if(before==Hall&&!wasPaid&&v.paid&&v.correct&&v.served)gameTone(BUZZER,1047,55);
+   if(before!=Door&&v.phase==Door){
+    save(v);nextKnock=0;shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);
+   }
    if(v.phase==Door&&!v.shutter&&v.age>=nextKnock)v.knock=true;
-   int k=v.id%3;
    if(v.knock&&v.phase==Door&&!v.shutter){
     v.knock=false;knockAt=v.age;nextKnock=v.age+8000+(v.id*213)%6000;
 #ifdef REAL_P4
-    sound(NightAudio::knocks[k]);
+    sound(NightAudio::knocks[v.id%3]);
 #else
     soundKnock();
 #endif
@@ -287,22 +173,37 @@ static void runNightVisitors(){
 #endif
     v.greeting=v.mutter=v.refusal=false;
    }
-   camera=clamp01(camera+(v.zoom?1:-1)*dt/240.0f);
+   const bool canLook=v.phase==Door&&shutterDisplay.value>0;
+   const int targetX=canLook?lookDirection:0,targetY=canLook?tiltDirection:0;
+   if(targetX!=gazeX||targetY!=gazeY){gazeHeld=0;gazeX=targetX;gazeY=targetY;}
+   const bool peeking=targetX||targetY;
+   if(peeking&&gazeHeld<NightWindow::leanDelay)gazeHeld+=dt;
+   const bool close=canLook&&(v.zoom||(peeking&&gazeHeld>=NightWindow::leanDelay));
+   camera.move(close?1:0,dt,close?NightWindow::leanRate:NightWindow::returnRate,.004f);
+   look.move(targetX,dt,targetX?NightWindow::glanceRate:NightWindow::returnRate,.004f);
+   tilt.move(targetY,dt,targetY?NightWindow::glanceRate:NightWindow::returnRate,.004f);
   }
-  if(first||now-drawAt>=32){
-   drawAt=now;int shake=0;
+  if(first||int32_t(now-drawAt)>=0){
+   drawAt+=32;if(int32_t(now-drawAt)>=0)drawAt=now+32;
+   int shake=0;
    if(v.phase==Door&&!v.shutter){
     static const int hits[3][4]={{0,190,420,-1},{0,280,-1,-1},{0,120,260,480}};
-    for(int hit:hits[v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90))shake=1;
+    for(int hit:hits[v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90)){
+     const float t=float(v.age-knockAt-hit)/90;
+     shake=lroundf(3*sinf(t*9.42f)*(1-t));
+    }
    }
    Visit visual=v;
-   if(v.phase==Door||v.phase==Refused)visual.shutter=lroundf(shutterDisplay);
-   else shutterDisplay=v.shutter;
-   draw(canvas,visual,camera,shake,paused,face.pose());
-   MidnightUI::present(canvas,previous,band.getBuffer(),first);first=false;
+   if(v.phase==Door||v.phase==Refused)visual.shutter=lroundf(shutterDisplay.value);
+   draw(canvas,visual,clamp01(camera.value),shake,paused,face.pose(),
+        constrain(look.value,-1.0f,1.0f),constrain(tilt.value,-1.0f,1.0f));
+   NightUI::present(canvas,previous,band.getBuffer(),first);first=false;
   }
  }
  gameNoTone(BUZZER);
+#ifndef REAL_P4
+ nightOwnsDpad=false;
+#endif
 }
 
 #endif // NIGHT_RENDER_TEST
