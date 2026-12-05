@@ -63,8 +63,14 @@ static unsigned long IRAM_ATTR gameMillis(){return clockPaused?clockHold:millis(
 static void gameDelay(unsigned long ms);
 static void systemService();
 static bool gamesMenuRequested = false;
+// gameRunning: a game is on screen, so the pause menu offers QUIT GAME.
+// quitToMenu: gamesMenuRequested came from QUIT GAME, not from the lock screen.
+static bool gameRunning = false, quitToMenu = false;
 #ifdef REAL_P4
-static void runStandby();
+#include <esp_sleep.h>
+#include <driver/gpio.h>
+static void runStandby(bool returnAfter=false);
+static void powerOnGate();
 #endif
 static int activeGame=0,resumeMode=0;
 static uint8_t systemVolume=60;static bool systemMuted=false;
@@ -155,6 +161,9 @@ bool backClick() {
 }
 
 void setup() {
+#ifdef REAL_P4
+  powerOnGate();  // Back to power-off unless POWER is held; releases the off-state pin holds.
+#endif
     Serial.begin(115200);
   pinMode(BTN1, INPUT_PULLUP);
   pinMode(BTN2, INPUT_PULLUP);
@@ -400,6 +409,12 @@ static unsigned long gRoundStart = 0, gResultAt = 0, gOverAt = 0;
 static unsigned long gLastDialAt = 0;
 static bool gDialStreamVisible = false;
 static const unsigned long GM_STREAM_GAP_MS = 120;
+// The AS5600 reports ±1-2 counts of noise at rest. A turn has to pass a start
+// threshold first; once the dial is moving, smaller steps pass for a short while.
+static const float GM_DIAL_START = 0.15f, GM_DIAL_STEP = 0.04f; // 1.0 = 128 counts
+static const unsigned long GM_DIAL_HOLD_MS = 150;
+static float gDialAcc = 0;
+static unsigned long gDialMoveAt = 0;
 static float gTilt = 0;
 static bool gSpillOccurred = false;
 static char gResultMessage[24]={};
@@ -649,8 +664,35 @@ static void gmReadTilt() {
   gTilt = gTilt * 0.7f + tt * 0.3f;
 }
 
+// Dial movement for this frame with the sensor noise filtered out.
+static float gmDial(unsigned long now) {
+#ifdef REAL_P4
+  gDialAcc += Hardware::dialDelta();
+  const bool moving = now - gDialMoveAt < GM_DIAL_HOLD_MS;
+  if (fabsf(gDialAcc) < (moving ? GM_DIAL_STEP : GM_DIAL_START)) {
+    if (!moving) gDialAcc *= 0.9f; // Noise never adds up to a turn.
+    return 0;
+  }
+  const float d = gDialAcc;
+  gDialAcc = 0;
+  gDialMoveAt = now;
+  return d;
+#else
+  return encDelta();
+#endif
+}
+
+static void gmDialReset() {
+#ifdef REAL_P4
+  Hardware::dialDelta();
+#endif
+  gDialAcc = 0;
+  gDialMoveAt = 0;
+}
+
 static void gmNewCustomer() {
   gDialStreamVisible = false;
+  gmDialReset();
   gTarget = random(30, 121);
   gFoamHeight = 0;
   gSpillOccurred = false;
@@ -757,6 +799,37 @@ static bool gmUpdateClock(unsigned long now) {
   return true;
 }
 
+// B during a round: pause with the clock stopped. True when the player leaves.
+static bool gmPause() {
+  const unsigned long started = millis();
+  gameNoTone(BUZZER);
+  gmRestoreScene(160,64);
+  gmCounterText("PAUSED", 168, 2);
+  gmCounterText("A: CONTINUE   B: LEAVE", 194);
+  confirmClick(); backClick();
+  bool leave = false;
+  while (true) {
+    delay(20);
+    if (gamesMenuRequested || backClick()) { leave = true; break; }
+    if (confirmClick()) break;
+    encDelta();
+    gmDialReset();
+  }
+  if (leave) {
+    if (gMoney > gBest) { gBest = gMoney; prefs.putUInt("best", gBest); }
+    return true;
+  }
+  const unsigned long paused = millis() - started;
+  gRoundStart += paused; gResultAt += paused;
+  gGooseSince += paused; gGooseFrameAt += paused;
+  gLastDialAt += paused; gWingAt = millis();
+  gmRestoreScene(160,64);
+  gmHud();
+  if (gmState == GM_RESULT) gmCounterText(gResultMessage, 171, 2);
+  gmDrawGlass(false, 0);
+  return false;
+}
+
 void runGame() {
   activeGame=1;
   gmGlass = new GameCanvas16(GM_CW, GM_CH);
@@ -790,7 +863,11 @@ void runGame() {
     systemService(); // MENU/POWER even when a frame takes longer than its budget.
     frameNo++;
     const bool click = confirmClick();
-    if (gamesMenuRequested || backClick()) break;
+    if (gamesMenuRequested) break;
+    if (backClick()) {
+      if ((gmState == GM_PLAY || gmState == GM_RESULT) && !gmPause()) continue;
+      break;
+    }
     if ((gmState == GM_PLAY || gmState == GM_RESULT) && !gmUpdateClock(now))
       continue;
     if (gmState == GM_TITLE) {
@@ -798,18 +875,9 @@ void runGame() {
       if (click) gmStart();
     } else if (gmState == GM_PLAY) {
       if (click) { gmServe(); continue; }
-#ifdef REAL_P4
-      const float d = Hardware::dialDelta();
-#else
-      const int d = encDelta();
-#endif
-      if (d > 0) {
-        gameTone(BUZZER, 350 + (int)wLevel * 3, 12);
-      } else if (d < 0) {
-        const float remaining=max(0.0f, wLevel + d * 3.0f);
-        if (wLevel>0) gFoamHeight*=remaining/wLevel;
-        wLevel=remaining;
-      }
+      // Turning back only stops the stream: poured beer stays in the glass.
+      const float d = gmDial(now);
+      if (d > 0) gameTone(BUZZER, 350 + (int)wLevel * 3, 12);
 #ifdef REAL_P4
       const float buttonFlow=0; // B is Back; AS5600 controls continuous pouring.
 #else
@@ -1060,20 +1128,9 @@ static void hmPickRow(const char* const* names, int i, int sel) {
   tft.print(names[i]);
 }
 
-// возвращает номер выбранного пункта или -1, если нажали "назад"
-static int hmPick(const char* title, const char* const* names, int n) {
+template<typename DrawRow>
+static int hmNavigateList(int n, DrawRow drawRow) {
   int sel = 0;
-  tft.fillScreen(hmBG);
-  tft.setTextSize(3);
-  tft.setTextColor(ILI9341_WHITE, hmBG);
-  tft.setCursor((320 - (int)strlen(title) * 18) / 2, 12);
-  tft.print(title);
-  for (int i = 0; i < n; i++) hmPickRow(names, i, sel);
-  tft.setTextSize(1);
-  tft.setTextColor(ILI9341_DARKGREY, hmBG);
-  tft.setCursor(TXT_PICK_X, 224);
-  tft.print(TXT_PICK_HINT);
-
   confirmClick();
   backClick();
   encDelta();
@@ -1086,8 +1143,8 @@ static int hmPick(const char* title, const char* const* names, int n) {
       lastMove = millis();
       int old = sel;
       sel = (sel + (d > 0 ? 1 : n - 1)) % n;
-      hmPickRow(names, old, sel);
-      hmPickRow(names, sel, sel);
+      drawRow(old, sel);
+      drawRow(sel, sel);
       gameTone(BUZZER, 660, 15);
     }
     bool k = confirmClick();
@@ -1095,6 +1152,22 @@ static int hmPick(const char* title, const char* const* names, int n) {
     if (b) return -1;
     if (k) { gameTone(BUZZER, 1047, 60); return sel; }
   }
+}
+
+// возвращает номер выбранного пункта или -1, если нажали "назад"
+static int hmPick(const char* title, const char* const* names, int n) {
+  tft.fillScreen(hmBG);
+  tft.setTextSize(3);
+  tft.setTextColor(ILI9341_WHITE, hmBG);
+  tft.setCursor((320 - (int)strlen(title) * 18) / 2, 12);
+  tft.print(title);
+  for (int i = 0; i < n; i++) hmPickRow(names, i, 0);
+  tft.setTextSize(1);
+  tft.setTextColor(ILI9341_DARKGREY, hmBG);
+  tft.setCursor(TXT_PICK_X, 224);
+  tft.print(TXT_PICK_HINT);
+
+  return hmNavigateList(n, [&](int row, int selected) { hmPickRow(names, row, selected); });
 }
 
 // ---------- экран СОСТОЯНИЕ ----------
@@ -1178,10 +1251,11 @@ static void hmSleep() {
 #include "flappy_game.h"
 
 #include "night_game.h"
+#include "snack_dash_game.h"
 #include "games_menu.h"
 
 void runHome() {
-  if(resumeMode){hmLoad();if(resumeMode==1)runGame();else if(resumeMode==2)runFlappyCato();resumeMode=0;}
+  if(resumeMode){hmLoad();gameRunning=true;if(resumeMode==1)runGame();else if(resumeMode==2)runFlappyCato();gameRunning=false;resumeMode=0;}
   activeGame=0;
   hmCv = new GameCanvas16(HM_CW, HM_CH);
   if (hmCv == nullptr || hmCv->getBuffer() == nullptr) {

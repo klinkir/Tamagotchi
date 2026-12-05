@@ -10,7 +10,7 @@ static void resetInputs() {
 }
 
 int main() {
-  assert(GamesMenu::count == 3);
+  assert(GamesMenu::count == 4);
   assert(GamesMenu::cardWidth > 272 && GamesMenu::cardHeight > 204);
   assert(GamesMenu::cardWidth * 3 == GamesMenu::cardHeight * 4);
   for (auto& pin : pins) pin = HIGH;
@@ -49,6 +49,14 @@ int main() {
   const uint16_t night = tft.getPixel(143, 111);
   assert(night != second);
   GamesMenu::drawScroll(tft, 0, 2, -1, UiMotion::full);
+  gamesMenuCard(3);
+  const uint16_t snack = tft.getPixel(143, 111);
+  assert(snack == GamesMenu::cover(3)[((111 - GamesMenu::cardY) * 204 / GamesMenu::cardHeight) * 272
+                                       + (143 - GamesMenu::cardX) * 272 / GamesMenu::cardWidth]);
+  assert(GamesMenu::cover(3) != GamesMenu::cover(0));
+  GamesMenu::drawScroll(tft, 3, 0, 1, UiMotion::full);
+  assert(tft.getPixel(143, 111) == first);
+  GamesMenu::drawScroll(tft, 0, 2, -1, UiMotion::full);
   assert(tft.getPixel(143, 111) == night);
 
   auto from = fakeNow;
@@ -66,7 +74,7 @@ int main() {
   from = fakeNow;
   tick = [&]() {
     const auto age = fakeNow - from;
-    if (age == 90) --position;
+    if (age == 90) position -= 2;  // Wrap backwards past Snack Dash to Night Visitors.
     if (age == 650) position += 6;
     if (age == 980) position -= 5;
     if (age == 1100) --position;
@@ -79,5 +87,5 @@ int main() {
   runGamesMenu();
   assert((progress & 31) == 9);
   tick = {};
-  puts("PASS: three covers, animated wrap, queued turns and Night Visitors launched from card 3");
+  puts("PASS: four covers (runtime Snack Dash cover), animated wrap, queued turns and Night Visitors launched from card 3");
 }

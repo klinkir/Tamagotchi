@@ -125,14 +125,46 @@ static void runFlappyCato(){
 #endif
   gameNoTone(BUZZER);
   enum Phase{Ready,Flying,Over};Phase phase=Ready;
-  if(resumeMode==2){y=catoCheckpoint.y;speed=catoCheckpoint.speed;pipeX=catoCheckpoint.pipeX;phase=Phase(catoCheckpoint.phase);score=catoCheckpoint.score;kind=catoCheckpoint.kind;gap=catoCheckpoint.gap;best=max(best,int(catoCheckpoint.best));jumpAt=millis()-catoCheckpoint.jumpAge;resumeMode=0;}
+  // paused: B mid-flight. landed: the crashed cat reached the floor and GAME OVER shows.
+  bool paused=false,landed=false,newBest=false;
+  unsigned long overAt=0;
+  if(resumeMode==2){y=catoCheckpoint.y;speed=catoCheckpoint.speed;pipeX=catoCheckpoint.pipeX;phase=Phase(catoCheckpoint.phase);score=catoCheckpoint.score;kind=catoCheckpoint.kind;gap=catoCheckpoint.gap;best=max(best,int(catoCheckpoint.best));jumpAt=millis()-catoCheckpoint.jumpAge;resumeMode=0;
+    // Waking up mid-flight would drop the cat straight into a pipe: wait for A instead.
+    paused=phase==Flying;landed=phase==Over;}
   int lastPhase=-1;
+  bool redraw=true;
+  // Pipes speed up and the opening narrows a little as the score grows.
+  auto halfGap=[&]{return 38-min(8,score/5);};
+  int pipeHalf=halfGap();  // Fixed per pipe, so an opening never changes on screen.
+  auto render=[&](unsigned long now){
+    memcpy(c.getBuffer(),catoBackground(phase==Ready),9600);
+    if(phase==Ready)return;
+    const int half=pipeHalf;
+    catoSprite(c,*pipes[kind],pipeX,gap-half-pipes[kind]->h,true);
+    catoSprite(c,*pipes[kind],pipeX,gap+half);
+    const unsigned long jumpElapsed=now-jumpAt;
+    const int pose=phase==Over ? 0 : jumpElapsed<480 ? min(63,(int)(jumpElapsed*64/480)) : 0;
+    // A crashed cat falls upside down.
+    catoSprite(c,catoFrame(pose),92,roundf(y),phase==Over);
+    c.setTextSize(2);c.setTextColor(0,1);c.setCursor(6,6);c.print(score);
+    if(phase==Over && landed){
+      c.setCursor(96,75);c.print("GAME OVER");
+      c.setCursor(92,102);
+      if(newBest)c.print("NEW BEST!");
+      else{c.print("BEST ");c.print(best);}
+      c.setCursor(66,165);c.print("A: RETRY");
+    }
+  };
   encDelta();confirmClick();backClick();
-  unsigned long last=millis(),frame=0;
+  unsigned long last=millis(),frame=0,pausedAt=millis();
   for(;;){
     delay(1);
     unsigned long now=millis();
-    if(gamesMenuRequested||backClick())break;
+    if(gamesMenuRequested)break;
+    if(backClick()){
+      if(phase!=Flying||paused)break;
+      paused=true;pausedAt=now;redraw=true;gameNoTone(BUZZER);
+    }
     bool click=false;
 #if defined(ARDUINO_ARCH_ESP32) && !defined(REAL_P4)
     portENTER_CRITICAL(&catoInputMux);
@@ -149,43 +181,64 @@ static void runFlappyCato(){
     buttonWas=pressed;
 #endif
 #endif
+    if(paused){
+      if(!click){
+        if(redraw){
+          redraw=false;
+          render(pausedAt);
+          c.setCursor(124,90);c.print("PAUSED");
+          c.setCursor(64,150);c.print("A: GO   B: LEAVE");
+          catoPresent(c.getBuffer(),previous.getBuffer(),strip.getBuffer(),frame==0);
+        }
+        continue;
+      }
+      // A continues the flight from where it stopped, without a flap.
+      paused=false;click=false;jumpAt+=now-pausedAt;last=now;
+    }
     // A captured press starts the next update immediately.
-    if(now-last<32 && !click)continue;
+    if(now-last<32 && !click && !redraw)continue;
     float dt=min(0.06f,(now-last)*0.001f);last=now;++frame;
     encDelta();
+    // The crashed cat falls first; a press only restarts once GAME OVER has been shown a moment.
     if(phase==Over && click){
-      phase=Ready;y=135;speed=0;score=0;pipeX=320;gap=112;kind=0;click=false;
+      if(landed && now-overAt>=500){
+        phase=Ready;y=135;speed=0;score=0;pipeX=320;gap=112;kind=0;landed=newBest=false;pipeHalf=halfGap();
+      }
+      click=false;
     }
     if(phase!=Over && click){
       phase=Flying;speed=-146;jumpAt=now;
+      gameTone(BUZZER,740,18);
     }
+    const float pipeSpeed=92+min(score,30)*1.5f;
+    const int half=pipeHalf;
     if(phase==Flying){
       speed+=385*dt;y+=speed*dt;
-      float previous=pipeX;pipeX-=92*dt;
-      if(pipeX< -pipes[kind]->w){pipeX=320;gap=random(63,177);kind=random(3);}
-      bool hitPipe=pipeX<126 && pipeX+pipes[kind]->w>99 && (y+5<gap-38 || y+21>gap+38);
+      float before=pipeX;pipeX-=pipeSpeed*dt;
+      if(pipeX< -pipes[kind]->w){
+        pipeX=320;kind=random(3);pipeHalf=halfGap();
+        // The next opening is never more than ~70 px from the last one, so it is always reachable.
+        gap=constrain(gap+int(random(-70,71)),63,176);
+      }
+      bool hitPipe=pipeX<126 && pipeX+pipes[kind]->w>99 && (y+5<gap-half || y+21>gap+half);
       if(hitPipe || y<0 || y+24>=240){
-        phase=Over;
-        if(score>best){best=score;saves.putUInt("best",best);}
-      }else if(previous+pipes[kind]->w>=99 && pipeX+pipes[kind]->w<99){++score;}
+        phase=Over;overAt=now;landed=false;
+        speed=max(speed,0.0f);
+        if(score>best){best=score;newBest=true;saves.putUInt("best",best);}
+        gameTone(BUZZER,180,220);
+      }else if(before+pipes[kind]->w>=99 && pipeX+pipes[kind]->w<99){
+        ++score;
+        gameTone(BUZZER,1320,30);
+      }
+    }else if(phase==Over && !landed){
+      speed+=520*dt;y=min(216.0f,y+speed*dt);
+      if(y>=216 || now-overAt>=900){landed=true;overAt=now;}
     }
     catoCheckpoint={y,speed,pipeX,int(phase),score,kind,gap,best,uint32_t(now-jumpAt)};
-    if(phase!=Flying && phase==lastPhase)continue;
-    lastPhase=phase;
-    memcpy(c.getBuffer(),catoBackground(phase==Ready),9600);
-    if(phase!=Ready){
-      catoSprite(c,*pipes[kind],pipeX,gap-38-pipes[kind]->h,true);
-      catoSprite(c,*pipes[kind],pipeX,gap+38);
-      const unsigned long jumpElapsed=now-jumpAt;
-      const int pose=phase==Over ? 0 : jumpElapsed<480 ? min(63,(int)(jumpElapsed*64/480)) : 0;
-      catoSprite(c,catoFrame(pose),92,roundf(y));
-      c.setTextSize(2);c.setTextColor(0,1);c.setCursor(6,6);c.print(score);
-      if(phase==Over){
-        c.setCursor(96,75);c.print("GAME OVER");
-        c.setCursor(92,102);c.print("BEST ");c.print(best);
-        c.setCursor(66,165);c.print("A: RETRY");
-      }
-    }
+    const bool animating=phase==Flying || (phase==Over && !landed);
+    if(!animating && phase==lastPhase && !redraw)continue;
+    lastPhase=phase;redraw=false;
+    render(now);
     catoPresent(c.getBuffer(),previous.getBuffer(),strip.getBuffer(),frame==1);
   }
 #if defined(ARDUINO_ARCH_ESP32) && !defined(REAL_P4)

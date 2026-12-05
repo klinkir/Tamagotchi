@@ -165,7 +165,7 @@ int main(){
  gmStart();assert(gmState==GM_PLAY&&gGooseMood==GOOSE_IDLE&&gMoney==0&&wLevel==0);
  delete gmGlass;delete gmGoose;gmGlass=gmGoose=nullptr;prefs.end();
  inputs();fakeNow=100000;bool served=false,newCustomer=false;unsigned long start=fakeNow;
- tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=1000&&t<1060))?LOW:HIGH;pins[BTN2]=(t>=400&&t<950)?LOW:HIGH;pins[BTN1]=t>=2400?LOW:HIGH;if(gmState==GM_RESULT){served=true;assert(gGooseMood!=GOOSE_IDLE);}if(served&&gmState==GM_PLAY){newCustomer=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<3000);};
+ tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=1000&&t<1060))?LOW:HIGH;pins[BTN2]=(t>=400&&t<950)?LOW:HIGH;pins[BTN1]=((t>=2400&&t<2460)||t>=2700)?LOW:HIGH;if(t>=2500&&t<2700)assert(gmState==GM_PLAY||gmState==GM_RESULT);if(gmState==GM_RESULT){served=true;assert(gGooseMood!=GOOSE_IDLE);}if(served&&gmState==GM_PLAY){newCustomer=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<3000);};
  runGame();tick={};assert(served&&newCustomer&&gmGlass==nullptr&&gmGoose==nullptr);
  inputs();fakeNow=200000;start=fakeNow;bool spill=false,over=false,restart=false;
  tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=3500&&t<3560)||(t>=61200&&t<61260))?LOW:HIGH;pins[BTN2]=t>=400&&t<3500?LOW:HIGH;pins[BTN1]=t>=61800?LOW:HIGH;if(t>=3400&&t<3500){assert(gmState==GM_PLAY&&gSpillOccurred);assert(gmFillHeight()<=GM_MAX_LEVEL+0.001f);}if(gmState==GM_RESULT&&gGooseMood==GOOSE_OVERFLOW){spill=true;assert(gGooseMood==GOOSE_OVERFLOW);}if(gmState==GM_OVER){over=true;assert(t>=60300&&t<61220);}if(over&&gmState==GM_PLAY){restart=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<63000);};
@@ -178,12 +178,12 @@ int main(){
    auto t=fakeNow-start;
    pins[BTN3]=((t>=300&&t<360)||(t>=1000&&t<1060))?LOW:HIGH;
    pins[ENC_SW]=(t>=600&&t<800)?LOW:HIGH;
-   pins[BTN1]=t>=1400?LOW:HIGH;
+   pins[BTN1]=((t>=1400&&t<1460)||t>=1700)?LOW:HIGH;
    if(t>=450&&!dialMoved){position+=2;dialMoved=true;}
    if(t>=520&&!measured){stoppedVolume=wLevel+gFoamHeight*0.25f;measured=true;assert(stoppedVolume>0);}
    if(t>=540&&t<1000){assert(gmState==GM_PLAY);assert(fabs(wLevel+gFoamHeight*0.25f-stoppedVolume)<0.001f);}
    if(gmState==GM_RESULT){assert(t>=1000);manualResult=true;}
-   assert(t<1600);
+   assert(t<2000);
  };
  runGame();tick={};assert(dialMoved&&measured&&manualResult);
  hmCv=new GFXcanvas16(HM_CW,HM_CH);hmColors();hmLoad();hmMask=hmLowMask();hmRedrawAll();snapshot("home");delete hmCv;hmCv=nullptr;

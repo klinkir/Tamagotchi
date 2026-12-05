@@ -3,7 +3,7 @@
 #include "ui_motion.h"
 
 namespace GamesMenu {
-enum Game { Pour, FlappyCato, NightVisitors, count };
+enum Game { Pour, FlappyCato, NightVisitors, SnackDash, count };
 static constexpr int sourceWidth = 272, sourceHeight = 204;
 static constexpr int cardX = 28, cardWidth = 320 - cardX, cardHeight = cardWidth * 3 / 4;
 static constexpr int cardY = (240 - cardHeight) / 2;
@@ -12,10 +12,12 @@ static constexpr uint32_t scrollMs = 320, entranceMs = 400, confirmMs = 160;
 static constexpr uint16_t dim = 0x52AA, bright = 0xF7BE;
 
 static const uint16_t* cover(int selected) {
+  // Snack Dash draws its cover at runtime (PSRAM canvas); Pour Time is the fallback.
+  if (selected == SnackDash) return SnackDashUI::cover(GamesMenuArt::pour);
   static const struct {
     const uint16_t* pixels;
     const char* path;
-  } covers[count] = {
+  } covers[SnackDash] = {
     {GamesMenuArt::pour, "/tamagotchi/pour_cover.tgr"},
     {GamesMenuArt::cato, "/tamagotchi/cato_cover.tgr"},
     {GamesMenuArt::nightVisitors, "/tamagotchi/night_visitors_cover.tgr"}
@@ -170,8 +172,11 @@ static void gamesMenuConfirm(int selected) {
 }
 
 static int gamesMenuPick(int selected) {
-  const bool waking=gamesMenuRequested;
+  // QUIT GAME from the pause menu lands here with the ordinary entrance, not the dive
+  // from the lock screen.
+  const bool waking=gamesMenuRequested&&!quitToMenu;
   gamesMenuRequested = false;
+  quitToMenu = false;
   encDelta();
   confirmClick();
   backClick();
@@ -226,11 +231,14 @@ static void runGamesMenu() {
   while (true) {
     selected = gamesMenuPick(selected);
     if (selected < 0) return;
+    gameRunning = true;
     switch (selected) {
       case GamesMenu::Pour: runGame(); break;
       case GamesMenu::FlappyCato: runFlappyCato(); break;
       case GamesMenu::NightVisitors: runNightVisitors(); break;
+      case GamesMenu::SnackDash: runSnackDash(); break;
     }
+    gameRunning = false;
     hmFun = min(100, hmFun + 10);
     hmSave();
   }
