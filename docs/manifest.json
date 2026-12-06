@@ -1,0 +1,28 @@
+{
+  "name": "Тамагочи",
+  "version": "2026.12.06-1639",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32-P4",
+      "parts": [
+        {
+          "path": "firmware/bootloader.bin?v=8f2b6c0d",
+          "offset": 8192
+        },
+        {
+          "path": "firmware/partitions.bin?v=8f2b6c0d",
+          "offset": 32768
+        },
+        {
+          "path": "firmware/boot_app0.bin?v=8f2b6c0d",
+          "offset": 57344
+        },
+        {
+          "path": "firmware/firmware.bin?v=8f2b6c0d",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}

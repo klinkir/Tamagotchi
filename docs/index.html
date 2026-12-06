@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Обновление Тамагочи</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥚</text></svg>">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --bg: #fff7ef; --card: #ffffff; --ink: #2b2230; --muted: #7a6d80;
+    --accent: #ff7a59; --accent-ink: #fff; --line: #f0e2d6; --ok: #2f9e6a; --warn-bg: #fff1d6; --warn-ink: #7a4b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1d1820; --card: #28222c; --ink: #f4ecf6; --muted: #b0a4b6;
+      --accent: #ff8f73; --accent-ink: #1d1820; --line: #3a3240; --ok: #5fd39a; --warn-bg: #3d3018; --warn-ink: #ffd88a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 32px 16px 48px; }
+  .egg { font-size: 64px; text-align: center; line-height: 1; }
+  h1 { text-align: center; font-size: 28px; margin: 12px 0 4px; }
+  .sub { text-align: center; color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 20px; margin-bottom: 16px; }
+  .ver { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .ver b { font-size: 20px; }
+  .ver span { color: var(--muted); font-size: 15px; }
+  .notes { margin: 10px 0 0; white-space: pre-line; }
+  .notes:empty { display: none; }
+  ol { margin: 0; padding-left: 0; list-style: none; counter-reset: s; }
+  ol li { counter-increment: s; position: relative; padding: 0 0 14px 44px; }
+  ol li::before { content: counter(s); position: absolute; left: 0; top: -2px; width: 30px; height: 30px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-ink); font-weight: 700; display: grid; place-items: center; }
+  ol li:last-child { padding-bottom: 0; }
+  .install { text-align: center; padding: 8px 0 4px; }
+  .btn { appearance: none; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+    font: inherit; font-weight: 700; font-size: 20px; padding: 16px 36px; cursor: pointer; box-shadow: 0 6px 18px rgb(255 122 89 / .35); }
+  .btn:hover { filter: brightness(1.05); }
+  .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 14px; padding: 14px 16px; text-align: left; font-size: 16px; }
+  details { color: var(--muted); font-size: 15px; }
+  details summary { cursor: pointer; color: var(--ink); }
+  details li { margin-bottom: 6px; }
+  .hist { margin: 8px 0 0; padding-left: 18px; }
+  .hist li { margin-bottom: 8px; }
+  esp-web-install-button { --esp-tools-button-color: var(--accent); --esp-tools-button-text-color: var(--accent-ink); }
+</style>
+</head>
+<body>
+<main>
+  <div class="egg">🥚</div>
+  <h1>Обновление Тамагочи</h1>
+  <p class="sub">Новая прошивка для приставки — пара кликов</p>
+
+  <section class="card">
+    <div class="ver"><b id="ver">Загружаю…</b><span id="date"></span></div>
+    <p class="notes" id="notes"></p>
+  </section>
+
+  <section class="card">
+    <ol>
+      <li>Открой эту страницу на <b>компьютере</b> в Chrome или Edge.</li>
+      <li>Подключи приставку к компьютеру кабелем USB‑C.</li>
+      <li>Нажми большую кнопку ниже, выбери в списке приставку (USB / COM‑порт) и нажми «Подключиться».</li>
+      <li>Нажми «Установить» и подожди 1–2 минуты, не отключая кабель. Питомец и сохранения останутся на месте.</li>
+    </ol>
+  </section>
+
+  <section class="card install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate" class="btn">Обновить приставку</button>
+      <div slot="unsupported" class="warn">
+        Этот браузер не умеет прошивать устройства. Открой страницу на компьютере в <b>Google Chrome</b> или <b>Microsoft Edge</b>
+        (на телефоне, в Safari и Firefox не работает).
+      </div>
+      <div slot="not-allowed" class="warn">
+        Нужна защищённая ссылка (https). Открой сайт по его обычному адресу.
+      </div>
+    </esp-web-install-button>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Если что-то не получилось</summary>
+      <ul>
+        <li>Приставки нет в списке — попробуй другой кабель (некоторые кабели только заряжают) или другой USB‑порт.</li>
+        <li>Всё равно нет — может не хватать драйвера USB для платы: подключи к интернету, Windows обычно ставит его сама через минуту.</li>
+        <li>Ошибка во время установки — переподключи кабель и нажми кнопку ещё раз. Испортить приставку так нельзя.</li>
+        <li>Не помогло — зажми на плате кнопку BOOT, нажми и отпусти RESET, отпусти BOOT и попробуй снова.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section class="card" id="histCard" hidden>
+    <details>
+      <summary>Прошлые версии</summary>
+      <ul class="hist" id="hist"></ul>
+    </details>
+  </section>
+</main>
+<script>
+  fetch("release.json", { cache: "no-store" }).then(r => r.json()).then(({ current, history }) => {
+    document.getElementById("ver").textContent = "Версия " + current.version;
+    document.getElementById("date").textContent = current.date;
+    document.getElementById("notes").textContent = current.notes || "";
+    const past = (history || []).slice(1);
+    if (past.length) {
+      document.getElementById("histCard").hidden = false;
+      const ul = document.getElementById("hist");
+      for (const h of past) {
+        const li = document.createElement("li");
+        li.textContent = h.version + " — " + h.date + (h.notes ? ": " + h.notes : "");
+        ul.append(li);
+      }
+    }
+  }).catch(() => { document.getElementById("ver").textContent = "Версия: неизвестно"; });
+</script>
+</body>
+</html>
