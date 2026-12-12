@@ -10,7 +10,7 @@ static void resetInputs() {
 }
 
 int main() {
-  assert(GamesMenu::count == 4);
+  assert(GamesMenu::count == 5);
   assert(GamesMenu::cardWidth > 272 && GamesMenu::cardHeight > 204);
   assert(GamesMenu::cardWidth * 3 == GamesMenu::cardHeight * 4);
   for (auto& pin : pins) pin = HIGH;

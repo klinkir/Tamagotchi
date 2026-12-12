@@ -5,7 +5,7 @@
 namespace PourTimeClock {
 
 constexpr int16_t FaceX = 267;
-constexpr int16_t FaceY = 118;
+constexpr int16_t FaceY = 153;
 constexpr int16_t FaceWidth = 19;
 constexpr int16_t FaceHeight = 14;
 
@@ -13,7 +13,7 @@ constexpr int16_t FaceHeight = 14;
 constexpr uint16_t FaceBackground = 0x18e3;
 constexpr uint16_t DigitColor = 0xef7d;
 constexpr int16_t LeftFootX = 260;
-constexpr int16_t LeftFootY = 137;
+constexpr int16_t LeftFootY = 172;
 constexpr char LeftFootPixels[][8] = {
   "....#+.",
   "...#++.",

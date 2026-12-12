@@ -97,7 +97,6 @@ pio run -e esp32-s3-devkitc-1 -j 1
 - `include/pour_art.h` — тело, формы крыла, кружка и строки маски.
 - `include/pour_time_clock.h` — часы с пиксельными цифрами.
 - `include/pour_reactions.h` — лайк, 16 кадров слезы, 8 кадров перелива и время смены кадров.
-- `include/goose_sprites.h` — четыре спрайта с прозрачным цветом.
 - `include/wolf80.h` — волк на главном экране.
 - `include/pour_mug_runs.h` — непрозрачные участки кружки для ускоренной отрисовки.
 - `scripts/generate_mug_runs.py` — обновление участков после изменения рисунка кружки.

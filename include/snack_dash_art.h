@@ -1,4 +1,5 @@
 #pragma once
+#include "snack_dash_cover_art.h"
 
 // Snack Dash look: one palette block and a few primitives shared by the game and the menu
 // cover. Restyle the game by editing the palette below; the renderer uses nothing else.
@@ -84,22 +85,12 @@ template<class D> static void wordmark(D& d, int x, int y, const char* word, int
 }
 
 // 272x204 games-menu cover: title on the left, the five-cell board on the right.
+// The cover picture (assets/snack_dash_cover.jpg, scripts/build_snack_dash_cover.py).
 template<class D> static void drawCover(D& d) {
-  d.fillScreen(bg);
-  wordmark(d, 18, 40, "SNACK", 4, text);
-  wordmark(d, 18, 80, "DASH", 4, enemy);
-  lettering(d, 20, 128, "HIT THE +", 1, dim, bg);
-  lettering(d, 20, 142, "60 SECONDS", 1, dim, bg);
-  const int s = 34, p = 40, ox = 150, oy = 58;
-  for (int i = 0; i < 6; ++i) {
-    if (!SnackDash::cellAt(i)) continue;
-    cellShape(d, ox + i % 3 * p, oy + i / 3 * p, s, cellFill);
-  }
-  cube(d, ox + 1 * p + s / 2, oy + 1 * p + s / 2, 18, 18, cubeColor);
-  plus(d, ox + 2 * p + s / 2, oy + s / 2, 8, 4, enemy);
-  // Trail from the left cell toward the cube.
-  for (int k = 1; k <= 3; ++k) d.fillRoundRect(ox + s / 2 + 8 * k - 4 + 4, oy + p + s / 2 - (5 - k), 2 * (5 - k), 2 * (5 - k), 2, trail);
-  d.drawFastHLine(18, 176, 236, cellLine);
-  lettering(d, 18, 184, "D-PAD: HOP", 1, dim, bg);
+  namespace A = SnackDashCoverArt;
+  uint16_t pal[sizeof(A::palette) / 3];
+  for (size_t i = 0; i < sizeof(A::palette) / 3; ++i) pal[i] = rgb(A::palette[i][0], A::palette[i][1], A::palette[i][2]);
+  for (int y = 0; y < A::height; ++y)
+    for (int x = 0; x < A::width; ++x) d.drawPixel(x, y, pal[A::pixels[y][x]]);
 }
 }

@@ -1,0 +1,559 @@
+{
+  "format": 1,
+  "screen": [
+    320,
+    240
+  ],
+  "runtime": {
+    "path": "runtime/night_special_sprites.tgr",
+    "container": "TGR1",
+    "offsets": "relative to payload starting at byte 12",
+    "bitmap": "1-bit MSB-first; white=1, opaque mask=1, padded row stride",
+    "audio": {
+      "format": "PCM16 mono WAV",
+      "sample_rate_hz": 16000
+    }
+  },
+  "sprites": {
+    "photographer.ready": {
+      "path": "png/photographer/ready.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 0,
+      "mask_offset": 5000
+    },
+    "photographer.click": {
+      "path": "png/photographer/click.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 10000,
+      "mask_offset": 15000
+    },
+    "photographer.delighted": {
+      "path": "png/photographer/delighted.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 20000,
+      "mask_offset": 25000
+    },
+    "photographer.proud": {
+      "path": "png/photographer/proud.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 30000,
+      "mask_offset": 35000
+    },
+    "rewind.greet": {
+      "path": "png/rewind/greet.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 40000,
+      "mask_offset": 45000
+    },
+    "rewind.talk": {
+      "path": "png/rewind/talk.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 50000,
+      "mask_offset": 55000
+    },
+    "rewind.tense": {
+      "path": "png/rewind/tense.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 60000,
+      "mask_offset": 65000
+    },
+    "rewind.flinch": {
+      "path": "png/rewind/flinch.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 70000,
+      "mask_offset": 75000
+    },
+    "puppeteer.downcast": {
+      "path": "png/puppeteer/downcast.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 80000,
+      "mask_offset": 85000
+    },
+    "puppeteer.whisper": {
+      "path": "png/puppeteer/whisper.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 90000,
+      "mask_offset": 95000
+    },
+    "puppeteer.surprised": {
+      "path": "png/puppeteer/surprised.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 100000,
+      "mask_offset": 105000
+    },
+    "puppeteer.side_eye": {
+      "path": "png/puppeteer/side_eye.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 110000,
+      "mask_offset": 115000
+    },
+    "photographer.back": {
+      "path": "png/photographer/back.png",
+      "width": 79,
+      "height": 126,
+      "stride": 10,
+      "bytes_per_plane": 1260,
+      "bits_offset": 120000,
+      "mask_offset": 121260,
+      "anchor": [
+        39,
+        125
+      ]
+    },
+    "rewind.back": {
+      "path": "png/rewind/back.png",
+      "width": 76,
+      "height": 126,
+      "stride": 10,
+      "bytes_per_plane": 1260,
+      "bits_offset": 122520,
+      "mask_offset": 123780,
+      "anchor": [
+        38,
+        125
+      ]
+    },
+    "puppeteer.back": {
+      "path": "png/puppeteer/back.png",
+      "width": 80,
+      "height": 126,
+      "stride": 10,
+      "bytes_per_plane": 1260,
+      "bits_offset": 125040,
+      "mask_offset": 126300,
+      "anchor": [
+        40,
+        125
+      ]
+    },
+    "photographer.camera": {
+      "path": "png/photographer/camera.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 127560,
+      "mask_offset": 128484,
+      "anchor": [
+        42,
+        79
+      ]
+    },
+    "photographer.camera_firing": {
+      "path": "png/photographer/camera_firing.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 129408,
+      "mask_offset": 130332,
+      "anchor": [
+        42,
+        79
+      ]
+    },
+    "photographer.photo": {
+      "path": "png/photographer/photo.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 131256,
+      "mask_offset": 132180,
+      "anchor": [
+        42,
+        79
+      ]
+    },
+    "photographer.photo_back": {
+      "path": "png/photographer/photo_back.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 133104,
+      "mask_offset": 134028,
+      "anchor": [
+        42,
+        79
+      ]
+    },
+    "rewind.fist_draw": {
+      "path": "png/rewind/fist_draw.png",
+      "width": 84,
+      "height": 66,
+      "stride": 11,
+      "bytes_per_plane": 726,
+      "bits_offset": 134952,
+      "mask_offset": 135678,
+      "anchor": [
+        6,
+        51
+      ]
+    },
+    "rewind.fist_hit": {
+      "path": "png/rewind/fist_hit.png",
+      "width": 84,
+      "height": 66,
+      "stride": 11,
+      "bytes_per_plane": 726,
+      "bits_offset": 136404,
+      "mask_offset": 137130,
+      "anchor": [
+        6,
+        51
+      ]
+    },
+    "rewind.fist_recoil": {
+      "path": "png/rewind/fist_recoil.png",
+      "width": 84,
+      "height": 66,
+      "stride": 11,
+      "bytes_per_plane": 726,
+      "bits_offset": 137856,
+      "mask_offset": 138582,
+      "anchor": [
+        6,
+        51
+      ]
+    },
+    "puppeteer.sock_front_shut": {
+      "path": "png/puppeteer/sock_front_shut.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 139308,
+      "mask_offset": 140232,
+      "anchor": [
+        42,
+        78
+      ]
+    },
+    "puppeteer.sock_front_talk": {
+      "path": "png/puppeteer/sock_front_talk.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 141156,
+      "mask_offset": 142080,
+      "anchor": [
+        42,
+        78
+      ]
+    },
+    "puppeteer.sock_left_talk": {
+      "path": "png/puppeteer/sock_left_talk.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 143004,
+      "mask_offset": 143928,
+      "anchor": [
+        42,
+        78
+      ]
+    },
+    "puppeteer.sock_left_shut": {
+      "path": "png/puppeteer/sock_left_shut.png",
+      "width": 84,
+      "height": 84,
+      "stride": 11,
+      "bytes_per_plane": 924,
+      "bits_offset": 144852,
+      "mask_offset": 145776,
+      "anchor": [
+        42,
+        78
+      ]
+    },
+    "photographer.fullscreen_flash": {
+      "path": "png/photographer/fullscreen_flash.png",
+      "width": 320,
+      "height": 240,
+      "stride": 40,
+      "bytes_per_plane": 9600,
+      "bits_offset": 146700,
+      "mask_offset": 156300,
+      "anchor": [
+        0,
+        0
+      ]
+    }
+  },
+  "sound_effects": {
+    "camera_click": "audio/camera_click.wav",
+    "photo_print": "audio/photo_print.wav",
+    "rewind_knock": "audio/rewind_knock.wav",
+    "rewind_forward": "audio/rewind_forward.wav",
+    "rewind_reverse": "audio/rewind_reverse.wav",
+    "puppet_bark": "audio/puppet_bark.wav",
+    "puppeteer_whisper": "audio/puppeteer_whisper.wav"
+  },
+  "event_guests": {
+    "photographer": {
+      "display_name": "Фотограф",
+      "portrait_frames": [
+        "photographer.ready",
+        "photographer.click",
+        "photographer.delighted",
+        "photographer.proud"
+      ],
+      "back": "photographer.back",
+      "voices": {
+        "greeting": "audio/photographer_greeting.wav",
+        "mutter": "audio/photographer_mutter.wav",
+        "refusal": "audio/photographer_refusal.wav"
+      },
+      "placement": {
+        "x": -35,
+        "eyes": 98,
+        "mouth": 124,
+        "rise": 0
+      },
+      "props": [
+        "photographer.camera",
+        "photographer.camera_firing",
+        "photographer.photo",
+        "photographer.photo_back"
+      ],
+      "effect": {
+        "trigger": "first shutter transition from 0 to a positive target in this visit",
+        "delay_ms": 0,
+        "once_per_visit": true,
+        "flash": {
+          "sprite": "photographer.fullscreen_flash",
+          "rect": [
+            0,
+            0,
+            320,
+            240
+          ],
+          "color": "#FFFFFF",
+          "duration_ms": 80,
+          "layer": "last, after all scene and UI layers",
+          "sfx": "camera_click"
+        },
+        "camera_anchor_on_portrait": [
+          101,
+          185
+        ],
+        "after_opening": [
+          {
+            "at_ms": 0,
+            "portrait": "photographer.click",
+            "prop": "photographer.camera_firing"
+          },
+          {
+            "at_ms": 80,
+            "portrait": "photographer.delighted",
+            "prop": "photographer.camera_firing"
+          },
+          {
+            "at_ms": 190,
+            "portrait": "photographer.delighted",
+            "prop": "photographer.camera"
+          },
+          {
+            "at_ms": 460,
+            "portrait": "photographer.proud",
+            "prop": "photographer.photo_back",
+            "sfx": "photo_print"
+          },
+          {
+            "at_ms": 850,
+            "portrait": "photographer.proud",
+            "prop": "photographer.photo"
+          }
+        ]
+      }
+    },
+    "rewind": {
+      "display_name": "Гость на перемотке",
+      "portrait_frames": [
+        "rewind.greet",
+        "rewind.talk",
+        "rewind.tense",
+        "rewind.flinch"
+      ],
+      "back": "rewind.back",
+      "voices": {
+        "greeting": "audio/rewind_greeting.wav",
+        "mutter": "audio/rewind_mutter.wav",
+        "refusal": "audio/rewind_refusal.wav"
+      },
+      "placement": {
+        "x": -40,
+        "eyes": 90,
+        "mouth": 125,
+        "rise": 0
+      },
+      "props": [
+        "rewind.fist_draw",
+        "rewind.fist_hit",
+        "rewind.fist_recoil"
+      ],
+      "effect": {
+        "trigger": "first inspection of this visitor",
+        "duration_forward_ms": 3000,
+        "duration_reverse_ms": 3000,
+        "once_per_visit": true,
+        "forward_audio": "rewind_forward",
+        "reverse_audio": "rewind_reverse",
+        "forward_track": [
+          {
+            "at_ms": 0,
+            "portrait": "rewind.greet",
+            "prop": null
+          },
+          {
+            "at_ms": 360,
+            "portrait": "rewind.talk",
+            "prop": null
+          },
+          {
+            "at_ms": 960,
+            "portrait": "rewind.tense",
+            "prop": null
+          },
+          {
+            "at_ms": 1720,
+            "portrait": "rewind.tense",
+            "prop": "rewind.fist_draw"
+          },
+          {
+            "at_ms": 1790,
+            "portrait": "rewind.flinch",
+            "prop": "rewind.fist_hit"
+          },
+          {
+            "at_ms": 1860,
+            "portrait": "rewind.tense",
+            "prop": "rewind.fist_recoil"
+          },
+          {
+            "at_ms": 1960,
+            "portrait": "rewind.tense",
+            "prop": null
+          },
+          {
+            "at_ms": 2280,
+            "portrait": "rewind.flinch",
+            "prop": null
+          }
+        ],
+        "rewind_time": "sample the same track at max(0,2999-elapsed_reverse_ms)",
+        "after_reverse": {
+          "portrait": "rewind.greet",
+          "voice": "greeting"
+        }
+      }
+    },
+    "puppeteer": {
+      "display_name": "Кукловод",
+      "portrait_frames": [
+        "puppeteer.downcast",
+        "puppeteer.whisper",
+        "puppeteer.surprised",
+        "puppeteer.side_eye"
+      ],
+      "back": "puppeteer.back",
+      "voices": {
+        "greeting": "audio/puppeteer_greeting.wav",
+        "mutter": "audio/puppeteer_mutter.wav",
+        "refusal": "audio/puppeteer_refusal.wav"
+      },
+      "placement": {
+        "x": -35,
+        "eyes": 119,
+        "mouth": 143,
+        "rise": 0
+      },
+      "props": [
+        "puppeteer.sock_front_shut",
+        "puppeteer.sock_front_talk",
+        "puppeteer.sock_left_talk",
+        "puppeteer.sock_left_shut"
+      ],
+      "effect": {
+        "trigger": "first inspection",
+        "puppet_anchor_on_portrait": [
+          144,
+          196
+        ],
+        "before_reveal": {
+          "portrait_visible": false,
+          "idle": "puppeteer.sock_front_shut",
+          "talk": "puppeteer.sock_front_talk",
+          "sfx": "puppet_bark"
+        },
+        "reveal": {
+          "trigger": "cross 50% downward from a larger shutter opening; opening stays positive",
+          "once_per_visit": true,
+          "beats": [
+            {
+              "at_ms": 0,
+              "portrait": "puppeteer.downcast",
+              "prop": "puppeteer.sock_front_shut"
+            },
+            {
+              "at_ms": 200,
+              "portrait": "puppeteer.whisper",
+              "prop": "puppeteer.sock_left_shut",
+              "sfx": "puppeteer_whisper"
+            },
+            {
+              "at_ms": 870,
+              "portrait": "puppeteer.surprised",
+              "prop": "puppeteer.sock_left_talk",
+              "sfx": "puppet_bark"
+            },
+            {
+              "at_ms": 1400,
+              "portrait": "puppeteer.side_eye",
+              "prop": "puppeteer.sock_left_shut"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

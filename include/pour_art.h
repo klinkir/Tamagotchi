@@ -766,8 +766,8 @@ static const uint8_t right[] PROGMEM = {
 35,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,34,
 33,
 };
-constexpr int wingX=107, wingY=64;
-constexpr int shoulderX=110, shoulderY=119;
+constexpr int wingX=107, wingY=99;
+constexpr int shoulderX=110, shoulderY=154;
 struct Run { uint8_t x, y, width, shade; };
 static const Run wing[] PROGMEM = {
 {76,29,2,0},{78,29,1,1},{74,30,1,1},{75,30,1,0},{76,30,1,15},{77,30,1,14},{78,30,1,0},{79,30,1,1},{73,31,3,0},{76,31,3,14},{79,31,1,0},{70,32,2,0},{72,32,1,2},{73,32,1,0},{74,32,4,14},{78,32,2,0},{68,33,4,0},{72,33,6,14},{78,33,1,0},{67,34,2,0},

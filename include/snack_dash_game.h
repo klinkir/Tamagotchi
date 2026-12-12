@@ -11,7 +11,7 @@ namespace SnackDashUI {
 namespace SD=SnackDash;
 
 constexpr uint32_t frameMs=16;                     // ~60 fps.
-constexpr uint32_t hopMs=85, landMs=150, bumpMs=110, popMs=170, burstMs=220,
+constexpr uint32_t hopMs=170, landMs=220, bumpMs=110, popMs=170, burstMs=220,
                    glowMs=160, shakeMs=160, beatMs=450, goMs=380;
 
 static int cellX(int i){return margin+(i%SD::cols)*pitch;}
@@ -347,7 +347,6 @@ static Outcome play(Preferences& saves){
      const bool newBest=r.score>best;
      if(newBest){best=r.score;saves.putUInt("best",uint32_t(best));}
      drawBar(r,bar,false);drawHud(r,hud,best,false,now);
-     hmFun=min(100,hmFun+r.score/4);hmSave();
      if(newBest){gameTone(BUZZER,1319,60);delay(70);gameTone(BUZZER,1760,120);}
      else gameTone(BUZZER,523,150);
      resultPanel(r,best,newBest);

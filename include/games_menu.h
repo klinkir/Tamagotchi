@@ -3,17 +3,19 @@
 #include "ui_motion.h"
 
 namespace GamesMenu {
-enum Game { Pour, FlappyCato, NightVisitors, SnackDash, count };
+enum Game { Pour, FlappyCato, NightVisitors, SnackDash, LiftRush, count };
 static constexpr int sourceWidth = 272, sourceHeight = 204;
 static constexpr int cardX = 28, cardWidth = 320 - cardX, cardHeight = cardWidth * 3 / 4;
 static constexpr int cardY = (240 - cardHeight) / 2;
 static constexpr int barX = 4;
+static constexpr int cornerRadius = 12;   // The card's rounded corners.
 static constexpr uint32_t scrollMs = 320, entranceMs = 400, confirmMs = 160;
 static constexpr uint16_t dim = 0x52AA, bright = 0xF7BE;
 
 static const uint16_t* cover(int selected) {
   // Snack Dash draws its cover at runtime (PSRAM canvas); Pour Time is the fallback.
   if (selected == SnackDash) return SnackDashUI::cover(GamesMenuArt::pour);
+  if (selected == LiftRush) return LiftRushUI::cover(GamesMenuArt::pour);
   static const struct {
     const uint16_t* pixels;
     const char* path;
@@ -43,6 +45,22 @@ static void drawIndicator(Display& display, int index, int width, uint16_t color
   display.fillRoundRect(barX, y, width, 3, 1, color);
 }
 
+// How many pixels of card row y are cut off at each side by the rounded corners.
+static int cornerInset(int y) {
+  static int8_t inset[cornerRadius];
+  static bool ready = false;
+  if (!ready) {
+    for (int i = 0; i < cornerRadius; ++i) {
+      const float dy = cornerRadius - i - 0.5f;
+      inset[i] = int8_t(cornerRadius - (int)(sqrtf(cornerRadius * cornerRadius - dy * dy) + 0.5f));
+    }
+    ready = true;
+  }
+  if (y < cornerRadius) return inset[y];
+  if (y >= cardHeight - cornerRadius) return inset[cardHeight - 1 - y];
+  return 0;
+}
+
 template <typename Display>
 static void drawScroll(Display& display, int from, int to, int direction, int progress) {
   const uint16_t* outgoing = cover(from);
@@ -63,6 +81,8 @@ static void drawScroll(Display& display, int from, int to, int direction, int pr
       const uint16_t* pixels = source + (sourceY * sourceHeight / cardHeight) * sourceWidth;
       uint16_t* target = strip + row * cardWidth;
       for (int x = 0; x < cardWidth; ++x) target[x] = pixels[columns[x]];
+      const int cut = cornerInset(y + row);
+      for (int x = 0; x < cut; ++x) target[x] = target[cardWidth - 1 - x] = ILI9341_BLACK;
     }
     display.drawRGBBitmap(cardX, cardY + y, strip, cardWidth, rows);
   }
@@ -237,9 +257,12 @@ static void runGamesMenu() {
       case GamesMenu::FlappyCato: runFlappyCato(); break;
       case GamesMenu::NightVisitors: runNightVisitors(); break;
       case GamesMenu::SnackDash: runSnackDash(); break;
+      case GamesMenu::LiftRush: runLiftRush(); break;
     }
     gameRunning = false;
-    hmFun = min(100, hmFun + 10);
+    // One rule for every game: playing cheers the pet up and tires it a little.
+    hmFun = min(100, hmFun + 15);
+    hmEnergy = max(0, hmEnergy - 5);
     hmSave();
   }
 }

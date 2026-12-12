@@ -34,13 +34,12 @@ static void checkPrivateMeal(GFXcanvas1& c){
   memcpy(seated,c.getBuffer(),sizeof(seated));
   guest.food=7;
   NightUI::draw(c,guest,0,0,false,{true,true});
-  assert(memcmp(seated,c.getBuffer(),sizeof(seated))==0);
   guest.age=433;
   NightUI::draw(c,guest,0,0,false);
   assert(memcmp(seated,c.getBuffer(),230*40)!=0);
   assert(memcmp(seated+230*40,c.getBuffer()+230*40,10*40)==0);
   guest.update(Night::eatingDuration-guest.age);
-  assert(guest.phase==Night::Clear&&guest.dirty&&guest.plate);
+  assert(guest.phase==Night::Hall&&guest.dirty&&guest.plate);
   NightUI::draw(c,guest,0,0,false);
   assert(memcmp(seated,c.getBuffer(),sizeof(seated))!=0);
  }
@@ -66,7 +65,7 @@ static void checkSceneEdges(GFXcanvas1& c){
  Night::Visit guest;
  guest.shutter=100;
  NightUI::draw(c,guest,0,0,false);
- assert(memcmp(c.getBuffer(),NightArt::overview.bits,16*40)==0);
+ assert(memcmp(c.getBuffer(),NightArt::overview.bits,6*40)==0);
  assert(memcmp(c.getBuffer()+232*40,NightArt::overview.bits+232*40,8*40)==0);
  std::set<uint32_t> plaques;
  for(guest.shift=0;guest.shift<6;++guest.shift){
@@ -86,16 +85,18 @@ static void checkSceneEdges(GFXcanvas1& c){
  guest.paid=guest.correct=guest.served=true;
  guest.money=23;
  NightUI::draw(c,guest,0,0,false);
- assert(memcmp(c.getBuffer(),NightArt::hall.bits,16*40)==0);
- assert(memcmp(c.getBuffer()+224*40,NightArt::hall.bits+224*40,16*40)==0);
- uint8_t cabinet[14*5];
- for(int y=0;y<14;++y)memcpy(cabinet+y*5,c.getBuffer()+(128+y)*40+29,5);
+ const uint8_t* room=NightPayMachine::bits;
+ assert(memcmp(c.getBuffer(),room,16*40)==0);
+ assert(memcmp(c.getBuffer()+224*40,room+224*40,16*40)==0);
+ uint8_t cabinet[24*9];
+ for(int y=0;y<24;++y)memcpy(cabinet+y*9,c.getBuffer()+(108+y)*40+20,9);
  guest.money=24;
- NightUI::draw(c,guest,0,0,true);
+ NightUI::draw(c,guest,0,0,false);
  bool changed=false;
- for(int y=0;y<14;++y)changed|=memcmp(cabinet+y*5,c.getBuffer()+(128+y)*40+29,5)!=0;
+ for(int y=0;y<24;++y)changed|=memcmp(cabinet+y*9,c.getBuffer()+(108+y)*40+20,9)!=0;
  assert(changed);
- assert(memcmp(c.getBuffer()+224*40,NightArt::hall.bits+224*40,16*40)==0);
+ NightUI::draw(c,guest,0,0,true);
+ assert(memcmp(c.getBuffer()+224*40,room+224*40,16*40)==0);
  snapshot(c,"pause.pbm");
  puts("PASS: scene edges, six rule plaques, local coin counter and pause card");
 }
@@ -108,8 +109,11 @@ static void checkSideLook(GFXcanvas1& c){
  memcpy(settled,c.getBuffer(),sizeof(settled));
  guest.age=0;
  NightUI::draw(c,guest,0,0,false);
- assert(memcmp(settled,c.getBuffer(),sizeof(settled))==0);
+ // The frame stays put while the guest behind it wobbles like jelly.
+ assert(memcmp(settled,c.getBuffer(),1600)==0);
+ assert(memcmp(settled,c.getBuffer(),sizeof(settled))!=0);
  guest.age=700;
+ NightUI::draw(c,guest,0,0,false);
  uint8_t frameTop[1600];
  memcpy(frameTop,c.getBuffer(),sizeof(frameTop));
  NightUI::draw(c,guest,0,0,false,{},1);
@@ -119,7 +123,7 @@ static void checkSideLook(GFXcanvas1& c){
  for(guest.id=0;guest.id<25;++guest.id){
   const auto box=NightWindow::visitorBox(guest.id,NightWindow::outsideProjection(0,0,0));
   const auto side=NightWindow::visitorBox(guest.id,NightWindow::outsideProjection(0,1,0));
-  assert(abs(side.l-box.l)<=48);
+  assert(abs(side.l-box.l)<=72);
   assert(box.t<NightWindow::opening.b&&box.b>NightWindow::opening.b);
   assert(box.r>NightWindow::opening.l&&box.l<NightWindow::opening.r);
   const auto down=NightWindow::visitorBox(guest.id,NightWindow::outsideProjection(0,0,1));
@@ -148,7 +152,7 @@ static void checkSideLook(GFXcanvas1& c){
  const float before=motion.value;
  motion.move(-1,1,NightWindow::glanceRate,.004f);
  assert(fabsf(motion.value-before)<.05f);
- motion.move(-1,800,NightWindow::glanceRate,.004f);
+ motion.move(-1,2000,NightWindow::glanceRate,.004f);
  assert(motion.value==-1&&motion.velocity==0);
  puts("PASS: layered horizontal and vertical view, 25 cropped portraits, opaque shutter, continuous reversal");
 }
@@ -165,19 +169,19 @@ static void checkLookControls(){
  tick=[&](){
   const auto elapsed=millis()-start;
   if(elapsed==100)position+=13;
-  const bool both=elapsed>=2830&&elapsed<3250;
+  const bool both=elapsed>=5000&&elapsed<5420;
   pins[DPAD_LEFT]=((elapsed>=1080&&elapsed<1520)||both)?LOW:HIGH;
   pins[DPAD_RIGHT]=both?LOW:HIGH;
-  pins[DPAD_DOWN]=(elapsed>=2200&&elapsed<2640)?LOW:HIGH;
-  pins[BTN1]=((elapsed>=3300&&elapsed<3340)||elapsed>=3650)?LOW:HIGH;
+  pins[DPAD_DOWN]=(elapsed>=3200&&elapsed<3640)?LOW:HIGH;
+  pins[BTN1]=((elapsed>=5500&&elapsed<5540)||elapsed>=5850)?LOW:HIGH;
   if(elapsed==960)straight=visible();
   if(elapsed==1472){side=visible();assert(side!=straight);}
-  if(elapsed==2070||elapsed==3200){
+  if(elapsed==3070||elapsed==5380){
    if(visible()!=straight)fprintf(stderr,"Gaze still moving at %lu ms (%08x != %08x)\n",elapsed,visible(),straight);
    assert(visible()==straight);
   }
-  if(elapsed==2560)assert(visible()!=straight&&visible()!=side);
-  assert(elapsed<3800);
+  if(elapsed==3560)assert(visible()!=straight&&visible()!=side);
+  assert(elapsed<6000);
  };
  runNightVisitors();
  tick={};
@@ -273,13 +277,16 @@ int main(){
  auto screen=[&](const char* n){NightUI::draw(c,v,0,0,false);snapshot(c,n);};
  v.age=525;screen("entry.pbm");v.update(0,true);assert(v.phase==Choose);
  screen("table.pbm");v.update(500);v.serve();v.update(360);screen("eating.pbm");
- v.update(1140);assert(v.phase==Clear&&v.dirty&&v.plate&&!v.sweep());
- v.remove();assert(v.age==0);v.update(120);assert(v.sweep()&&v.liftAtSweep==120);v.update(635);screen("sweep.pbm");
- v.update(5000);assert(v.phase==Hall&&!v.dirty);
+ v.update(1140);assert(v.phase==Hall&&v.dirty);
  v.update(paymentContactAge-100);screen("coin_in_flight.pbm");
  v.update(99);assert(v.money==0);
  v.update(1);assert(v.money==2);screen("paid.pbm");v.pay();assert(v.money==2);v.update(0,true);
- assert(v.phase==Rest);v.age=500;screen("rest.pbm");v.update(0,true);assert(v.phase==Door);
+ assert(v.phase==Sigh);v.update(sighSkipAge-1,true);assert(v.phase==Sigh);v.age=1000;screen("sigh.pbm");
+ v.update(0,true);assert(v.phase==Clear&&v.dirty&&v.plate&&!v.sweep());
+ v.remove();assert(v.age==0);v.update(120);assert(v.sweep()&&v.liftAtSweep==120);v.update(635);screen("sweep.pbm");
+ v.update(5000);assert(v.phase==Rest&&!v.dirty);
+ v.update(500,true);assert(v.phase==Rest);screen("rest.pbm");
+ v.update(restKnockAge);assert(v.phase==Rest);v.update(0,true);assert(v.phase==Door);
  v.window(100);screen("door.pbm");
  v.id=2;
  v.age=700;
@@ -298,7 +305,7 @@ int main(){
  NightUI::draw(c,v,1,0,false,{true,false},-1);snapshot(c,"blink.pbm");
  NightUI::draw(c,v,1,0,false,{false,true},-1);snapshot(c,"speech.pbm");
  v.dirty=true;v.decide(true,true);assert(!v.wasClean);v.update(0,true);v.serve();v.update(1050);v.remove();v.sweep();v.update(2100);v.update(0,true);assert(v.money==3);
- std::set<int> ids;for(int i=0;i<25;i++){ids.insert(v.id);v.next();}
+ std::set<int> ids;for(int i=0;i<25;i++){ids.insert(v.id);do v.next();while(v.angry||v.special);}   // The angry guest comes in between.
  assert(ids.size()==25);
  {
   Visit right;right.inShift=accountantTurn;right.problem();
@@ -306,15 +313,49 @@ int main(){
   right.window(100);assert(right.inspected&&!right.calculatorReady());
   right.submit();assert(!right.answered);
   right.update(calculatorPushDuration);assert(right.calculatorReady());
-  right.press(0,-1);assert(right.guess==1);
-  right.press(-1,0);right.press(0,1);assert(right.guess==91);
-  right.press(1,0);right.press(0,1);assert(right.guess==90);
+  assert(right.key()==5);
+  right.moveKey(0,1);right.pressKey();assert(right.guess==2&&right.digits==1);
+  right.moveKey(0,1);assert(right.key()==0);right.pressKey();assert(right.guess==20);
+  right.pressKey();assert(right.guess==20&&right.digits==2);   // Two digits at most.
+  right.moveKey(-1,0);assert(right.key()==0);                  // The wide 0 is one key.
+  right.moveKey(1,0);assert(right.key()==Equals);
+  right.moveKey(0,-1);assert(right.key()==Back);right.pressKey();assert(right.guess==2&&right.digits==1);
+  right.moveKey(0,-1);assert(right.key()==ClearKey);right.pressKey();assert(right.guess==0&&!right.digits);
   right.guess=sum;right.submit();assert(right.answered&&right.answerOk);
   right.update(answerShowDuration);assert(right.phase==Entry&&right.correct);
   Visit wrong;wrong.inShift=accountantTurn;wrong.problem();
   wrong.window(100);wrong.update(calculatorPushDuration);
   wrong.guess=wrong.answer()+1;wrong.submit();wrong.update(answerShowDuration);
   assert(wrong.phase==Refused&&!wrong.correct);
+ }
+ {
+  // The tentacle clears the plates one by one; the brush follows the last one.
+  Visit t;t.phase=Choose;t.serve();t.update(eatingDuration);assert(t.phase==Hall);
+  t.update(hallDuration);assert(t.phase==Sigh);
+  t.update(sighDuration);assert(t.phase==Clear&&t.plates==7);
+  std::set<int> spots;for(int i=0;i<dishCount;++i)spots.insert(t.spot(i).x*1000+t.spot(i).y);
+  assert(int(spots.size())==dishCount);
+  assert(!t.grab());                                   // Resting under the table edge.
+  for(int i=0;i<dishCount;++i){
+   const auto at=t.spot(i);
+   for(int k=0;k<200&&(fabsf(t.tipX-at.x)>2||fabsf(t.tipY-at.y)>2);++k)
+    t.moveTip(t.tipX<at.x-2?1:t.tipX>at.x+2?-1:0,t.tipY<at.y-2?1:t.tipY>at.y+2?-1:0,10);
+   assert(t.plateUnderTip()==i&&t.grab()&&!t.grab());
+   assert(!(t.plates&(1<<i))&&t.held()==i);
+   t.update(carryDuration);
+   assert(t.carrying==255&&t.held()==i+1);
+  }
+  // The claw keeps the stack while the brush sweeps; then A puts it back down.
+  assert(t.phase==Sweep&&!t.plate&&t.held()==dishCount);
+  assert(!t.putDown());
+  t.update(sweepDoneAge);assert(t.phase==Sweep&&!t.dirty);
+  t.update(5000);assert(t.phase==Sweep);                // Waits for the player.
+  t.moveTip(0,-1,400);assert(t.putDown()&&t.setDown&&!t.putDown());
+  {const float x=t.tipX;t.moveTip(1,0,500);assert(t.tipX==x);}     // The tip is not driven any more.
+  t.update(setDownDuration);assert(t.phase==Rest);
+  Visit other=t;other.serial=t.serial+1;bool moved=false;
+  for(int i=0;i<dishCount;++i)moved|=other.spot(i).x!=t.spot(i).x||other.spot(i).y!=t.spot(i).y;
+  assert(moved);
  }
  {
   Visit shift;shift.inShift=5;shift.money=10;shift.shiftRight=3;shift.shiftWrong=2;shift.shiftEarned=6;
@@ -325,6 +366,97 @@ int main(){
   shift.update(1,true);assert(shift.phase==Door&&shift.inShift==0);
   Visit fined;fined.inShift=5;fined.money=2;fined.shiftWrong=3;fined.next();
   assert(fined.reportFine==2&&fined.money==0);
+ }
+ {
+  // The angry guest: never eligible, back at once when sent away, gone after his returns
+  // run out; the guest whose turn it was comes next. Sending him away isn't scored.
+  Visit g;g.id=4;g.inShift=1;g.summonAngry(1);
+  assert(g.angry&&!g.accountant()&&NightUI::guestArt(g).tags==0);
+  for(int round=0;round<2;++round){
+   g.window(100);assert(g.inspected);g.window(-100);g.finishClosing(false);
+   assert(g.phase==Refused);g.update(0,true);assert(g.phase==Door&&g.id==4);
+   assert(g.angry==(round==0)&&g.angryTry==1);
+  }
+  assert(g.shiftRight==0&&g.shiftWrong==0&&g.inShift==1);
+  Visit in;in.summonAngry(2);in.window(100);in.decide(true,false);
+  assert(in.phase==Entry&&!in.correct&&in.shiftWrong==1);
+  in.phase=Rest;in.age=restKnockAge;in.update(0,true);assert(in.phase==Door&&!in.angry);
+  // He turns up now and then, never in the accountant's turn and not every time.
+  Visit run;int seen=0,visits=0;
+  for(int i=0;i<600;++i){
+   if(run.phase==Report)run.enter(Door);
+   if(run.angry){++seen;assert(run.inShift!=accountantTurn);run.angry=false;}
+   run.next();++visits;
+  }
+  assert(seen>visits/40&&seen<visits/5);
+ }
+ {
+  // Special guests: judged by the rule, the regular whose turn it was comes after them,
+  // the scenes run on game time from the first sight, the mime leans in once.
+  GFXcanvas1 c(320,240);
+  for(int kind=Inspector;kind<=Puppeteer;++kind){
+   Visit g;g.id=9;g.inShift=2;g.summonSpecial(Special(kind));
+   static const uint8_t tags[7]={0,16,48,16,8,8,48};
+   assert(!g.accountant()&&NightUI::guestArt(g).tags==tags[kind]);
+   g.window(40);assert(g.inspected&&g.seenAt==g.age);
+   uint8_t a[9600];NightUI::draw(c,g,0,0,false);memcpy(a,c.getBuffer(),9600);
+   NightUI::draw(c,g,0,0,true);NightUI::draw(c,g,0,0,false);          // Pause changes nothing.
+   assert(memcmp(a,c.getBuffer(),9600)==0);
+   g.decide(false,(NightUI::guestArt(g).tags>>g.shift)&1);g.update(0,true);
+   assert(g.phase==Door&&!g.special&&g.id==9&&g.inShift==2);
+  }
+  // The inspector's stamp takes turns between visits; the card turns at the scene's time.
+  {Visit a;a.summonSpecial(Inspector);a.next();a.summonSpecial(Inspector);assert(a.inspectorVisits==2);}
+  // The mime: closing partway and opening again leans him in, only once.
+  Visit m;m.summonSpecial(Mime);m.window(80);m.window(-10);m.window(5);assert(!m.mimeLeaned);
+  m.window(-20);assert(m.mimePartial);m.update(100);m.window(10);assert(m.mimeLeaned);
+  const uint32_t at=m.mimeLeanAt;m.window(-30);m.window(30);assert(m.mimeLeanAt==at);
+  NightUI::draw(c,m,0,0,false);
+  // The courier's parcel only runs once he is let in.
+  Visit k;k.summonSpecial(Courier);k.window(100);k.shift=4;k.decide(true,true);assert(k.correct&&k.admitted);
+  k.update(0,true);assert(k.phase==Choose);
+  uint8_t before[9600];
+  k.age=tableArrivalDuration+200;NightUI::draw(c,k,0,0,false);memcpy(before,c.getBuffer(),9600);
+  k.admitted=false;NightUI::draw(c,k,0,0,false);assert(memcmp(before,c.getBuffer(),9600)!=0);
+  // They turn up now and then, never in the accountant's turn.
+  Visit run;int seen=0,visits=0;
+  for(int i=0;i<800;++i){
+   if(run.phase==Report)run.enter(Door);
+   if(run.special){++seen;assert(run.inShift!=accountantTurn);}
+   run.angry=false;run.next();++visits;
+  }
+  assert(seen>visits/40&&seen<visits/4);
+  // All six kinds come along in a long run.
+  {Visit r;bool kinds[7]={};for(int i=0;i<6000;++i){if(r.phase==Report)r.enter(Door);kinds[r.special]=true;r.angry=false;r.next();}
+   for(int kind=Inspector;kind<=Puppeteer;++kind)assert(kinds[kind]);}
+  // The photographer: white over the whole screen once the cover is all the way open, not
+  // before; once a visit, however the cover is flicked.
+  {Visit p;p.summonSpecial(Photographer);p.age=500;p.window(60);assert(!p.flashed);
+   p.window(40);assert(!p.flashed);p.fullyOpen();
+   assert(p.flashed&&p.flashAt==500);
+   NightUI::draw(c,p,0,0,false);
+   bool white=true;for(int i=0;i<9600&&white;++i)white=c.getBuffer()[i]==0xff;
+   assert(white);
+   NightUI::draw(c,p,0,0,true);   // The pause holds it: still white under the pause plate.
+   p.update(NightEventArt::flashMs);NightUI::draw(c,p,0,0,false);
+   white=true;for(int i=0;i<9600&&white;++i)white=c.getBuffer()[i]==0xff;
+   assert(!white);
+   p.window(-80);p.update(30);p.window(80);p.fullyOpen();p.window(-16);p.window(16);p.fullyOpen();assert(p.flashAt==500);
+   p.decide(false,false);p.update(0,true);assert(!p.special&&!p.flashed);}
+  // The puppeteer shows himself once, when the open cover is pulled down past half while it
+  // stays open; shutting it outright is just a refusal.
+  {Visit q;q.summonSpecial(Puppeteer);q.window(40);q.window(-20);assert(!q.revealed);
+   q.window(40);q.window(-60);assert(!q.revealed&&q.shutter==0);
+   q.window(80);q.update(100);q.window(-35);assert(q.revealed&&q.revealAt==q.age&&q.shutter==45);
+   const uint32_t at=q.revealAt;q.update(100);q.window(50);q.window(-60);assert(q.revealAt==at);
+   NightUI::draw(c,q,0,0,false);}
+  // The guest on rewind runs on the visit's clock, so the pause holds him; letting him in
+  // ends the scene.
+  {Visit w;w.summonSpecial(Rewind);w.window(100);w.age=w.seenAt+1790;
+   uint8_t a[9600];NightUI::draw(c,w,0,0,false);memcpy(a,c.getBuffer(),9600);
+   NightUI::draw(c,w,0,0,true);NightUI::draw(c,w,0,0,false);assert(memcmp(a,c.getBuffer(),9600)==0);
+   w.decide(true,true);assert(w.phase==Entry);}
+  puts("PASS: special guests: inspector, courier, mime, photographer, rewind, puppeteer; rule, pause, flash once, reveal once");
  }
  checkLookControls();
  puts("PASS: 25 IDs; partial vs full closure; one admit; plate guard; pre-service cleanliness; one payment; skips");

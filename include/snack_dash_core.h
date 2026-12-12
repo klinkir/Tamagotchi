@@ -10,10 +10,10 @@ constexpr int cols=3, rows=2, cellCount=cols*rows;
 constexpr uint8_t cellMask=0x3E;               // Bits 1,2,3,4,5.
 constexpr uint8_t startCell=4;                 // Lower middle.
 constexpr uint32_t roundMs=60000;
-constexpr uint32_t comboWindowMs=750;          // The next hit within this keeps the combo.
-constexpr int comboStep=10;                    // Every 10 combo hits raise the multiplier.
+constexpr uint32_t comboWindowMs=1500;         // The next hit within this keeps the combo.
+constexpr int comboStep=8;                     // Every 8 combo hits raise the multiplier.
 constexpr int maxMultiplier=4;
-constexpr int goldenChance=12;                 // About one target in 12 is golden.
+constexpr int goldenChance=8;                  // About one target in 8 is golden.
 constexpr int goldenPoints=3;
 
 inline bool cell(int x,int y){

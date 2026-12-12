@@ -6,12 +6,18 @@
 #include <Adafruit_MPU6050.h>
 #include <Adafruit_Sensor.h>
 #include <Preferences.h>
+#include <new>
 #include "wolf80.h"
 #include "barscene.h"
-#include "goose_sprites.h"
 #include "pour_art.h"
 #include "pour_mug_runs.h"
 #include "pour_reactions.h"
+#include "pour_perfect_card.h"
+#include "pour_spill_card.h"
+#include "pour_jar_art.h"
+#include "pour_angry.h"
+#include "pour_tap_art.h"
+#include "ui_motion.h"
 #include "pour_time_clock.h"
 
 #include "board_pins.h"
@@ -74,7 +80,9 @@ static void powerOnGate();
 #endif
 static int activeGame=0,resumeMode=0;
 static uint8_t systemVolume=60;static bool systemMuted=false;
-struct CatoCheckpoint {float y=135,speed=0,pipeX=320;int32_t phase=0,score=0,kind=0,gap=112,best=0;uint32_t jumpAge=1000;};
+// Two pipes are on the way at once: pipe 0 uses pipeX/kind/gap/half, pipe 1 the "2" fields.
+struct CatoCheckpoint {float y=135,speed=0,pipeX=320;int32_t phase=0,score=0,kind=0,gap=112,best=0;uint32_t jumpAge=1000;
+ float pipeX2=500;int32_t kind2=0,gap2=112,half=38,half2=38;};
 static CatoCheckpoint catoCheckpoint;
 static void loadCheckpoint();
 static void restorePour();
@@ -382,18 +390,24 @@ enum GmState { GM_TITLE, GM_PLAY, GM_RESULT, GM_OVER };
 static GmState gmState = GM_TITLE;
 
 // Glass and character canvases align with the reference counter.
-static const int GM_GX = 197, GM_GY = 72, GM_CW = 62, GM_CH = 84;
-static const int GM_MUG_X = 205, GM_MUG_Y = 85, GM_TOP = 95, GM_BOTTOM = 135;
+// The scene sits 35 px lower than the original art so the counter takes less of the screen;
+// the strip below the goose (y 192..239) holds the counter captions.
+static const int GM_GX = 197, GM_GY = 107, GM_CW = 62, GM_CH = 84;
+static const int GM_MUG_X = 205, GM_MUG_Y = 120, GM_TOP = 130, GM_BOTTOM = 170;
 static const unsigned long GM_ROUND_MS = 60000;
 static const int GM_MAX_LEVEL = 130;
 static const float GM_POUR_PER_FRAME = 0.875f; // +25% к прежним 0.7
-static const int GM_EX = 71, GM_EY = 48, GM_EW = GM_GX - GM_EX, GM_EH = 110;
+static const int GM_EX = 71, GM_EY = 83, GM_EW = GM_GX - GM_EX, GM_EH = 108;
+static const int GM_TEXT_Y = GM_EY + GM_EH + 1; // First row free for captions.
 static_assert(GM_EW >= PourReaction::size && GM_EH >= PourReaction::size,
               "Goose canvas must hold a complete reaction");
+static const uint16_t GOOSE_KEY = 0xf81f;  // Transparent pixel in goose art.
 enum GooseMood { GOOSE_IDLE, GOOSE_HAPPY, GOOSE_DELIGHTED, GOOSE_SAD, GOOSE_ANGRY,
                  GOOSE_THUMBS_UP, GOOSE_CHEEK_TEAR, GOOSE_OVERFLOW };
 static GooseMood gGooseMood = GOOSE_IDLE;
 static unsigned long gGooseSince = 0, gGooseFrameAt = 0;
+static_assert(TapArt::gripX >= GM_EX && TapArt::gripX + TapArt::gripW <= GM_EX + GM_EW &&
+              TapArt::gripY + TapArt::gripH <= GM_EY + GM_EH, "Grip must sit in the goose patch");
 static_assert(GM_EX + GM_EW <= GM_GX && GM_EY + GM_EH <= BAR_Y + BAR_H,
               "Goose animation overlaps glass or leaves scene");
 static_assert(GM_GX >= 0 && GM_GX + GM_CW <= BAR_W, "Glass outside scene");
@@ -417,8 +431,18 @@ static float gDialAcc = 0;
 static unsigned long gDialMoveAt = 0;
 static float gTilt = 0;
 static bool gSpillOccurred = false;
+static unsigned long gSpillAt = 0;    // When the beer first went over the rim.
 static char gResultMessage[24]={};
 static float gFoamHeight = 0; // Same vertical units as wLevel.
+static int gResultLevel = -1;           // Measured level of the last serve, for the marker.
+static int gStreak = 0, gBestStreak = 0, gPerfects = 0;
+static int gJarShown = 0;               // Money drawn in the jar; catches up as coins land.
+static int gClockFlash = 0;
+static float gTapTurn = 0;               // Dial position, 0..1 turn.
+static int gTapGrip = 0, gTapCross = 0;  // Tap frames on screen (frame 0 is in barScene).
+static bool gmInstant = false;          // Resume from power-off: skip the animations.
+static const uint16_t GM_WALL = 0x18e3;
+static const int GM_TABLE_Y = 175;      // First row of the counter top.
 
 static float gmFillHeight() { return wLevel + gFoamHeight; }
 static bool gmSpilled() { return gmFillHeight() >= GM_MAX_LEVEL - 1; }
@@ -446,6 +470,7 @@ static void gmRestoreScene(int y, int height) {
 static void gmScene() {
   static_assert(BAR_W == 320 && BAR_H == 240 && BAR_Y == 0, "Full LCD background required");
   gmRestoreScene(0,240);
+  gTapGrip = gTapCross = 0;  // The scene art shows the tap at rest.
   PourTimeClock::drawLeftFoot(tft);
 }
 
@@ -477,49 +502,186 @@ static size_t gmReactionIndex(const uint16_t (&starts)[N], unsigned long elapsed
 static const uint16_t* gmReactionRows(unsigned long elapsed) {
   using namespace PourReaction;
   switch (gGooseMood) {
-    case GOOSE_THUMBS_UP:  return thumb[0];
+    case GOOSE_THUMBS_UP:
+    case GOOSE_DELIGHTED:  return thumb[0];
     case GOOSE_CHEEK_TEAR: return tear[gmReactionIndex(tearStarts, elapsed)];
     case GOOSE_OVERFLOW:   return spill[gmReactionIndex(spillStarts, elapsed)];
     default:               return nullptr;
   }
 }
 
+// While pouring, the goose watches the beer: the pupil follows the surface, a drop of
+// sweat runs down as the level nears the line, and it is startled once the pour passes it.
+enum GooseExtra : uint8_t { LOOK_CALM, LOOK_SWEAT, LOOK_SHOCK };
+struct GooseLook {
+  int8_t dx = 0, dy = 0;
+  uint8_t extra = LOOK_CALM, phase = 0;
+  bool operator!=(const GooseLook &o) const {
+    return dx != o.dx || dy != o.dy || extra != o.extra || phase != o.phase;
+  }
+};
+static GooseLook gLook;
+
+static GooseLook gmLookFor(unsigned long now) {
+  GooseLook look;
+  const float level = gmFillHeight();
+  look.dx = 1; // The glass is to the right.
+  look.dy = (int8_t)constrain((int)lroundf(2 - 3 * level / GM_MAX_LEVEL), -1, 2);
+  if (gmState == GM_PLAY && level > 0) {
+    if (level > gTarget + 4) { look.extra = LOOK_SHOCK; look.phase = (now / 70) % 2; }
+    else if (level >= gTarget - 10) { look.extra = LOOK_SWEAT; look.phase = (now / 160) % 4; }
+  }
+  return look;
+}
+
+static void gmDrawLook(uint16_t *buffer, bool blink) {
+  auto put = [buffer](int x, int y, uint16_t c) {
+    if (x >= 0 && x < GM_EW && y >= 0 && y < GM_EH) buffer[y * GM_EW + x] = c;
+  };
+  static constexpr uint16_t cream = 0xef1a, shine = 0xffff;
+  const uint16_t ink = PourArt::body[22 * 108 + 57];
+  if (!blink) {
+    // Clear the painted pupil, then place a new one inside the eye (x 50..61, y 17..28).
+    for (int y = 19; y <= 26; ++y)
+      for (int x = 54; x <= 60; ++x)
+        if (PourArt::body[y * 108 + x] < 0x8000) put(x, y, cream);
+    const bool shocked = gLook.extra == LOOK_SHOCK;
+    const int w = shocked ? 2 : 3, h = shocked ? 2 : 4;
+    const int px = (shocked ? 57 : 56) + gLook.dx, py = (shocked ? 22 : 21) + gLook.dy;
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) put(px + x, py + y, ink);
+  }
+  if (gLook.extra == LOOK_SWEAT) {
+    // A drop slides down behind the head (empty sprite area at x 30..35).
+    static const char *drop[] = {"..X..", "..X..", ".XXX.", "XXXXX", "XXXXX", "XXXXX", ".XXX."};
+    const int top = 11 + gLook.phase;
+    for (int y = 0; y < 7; ++y)
+      for (int x = 0; x < 5; ++x)
+        if (drop[y][x] == 'X') put(30 + x, top + y, (x == 1 && (y == 3 || y == 4)) ? shine : cream);
+  } else if (gLook.extra == LOOK_SHOCK) {
+    // "!" above the head, trembling by one pixel.
+    const int x0 = 45 + gLook.phase;
+    for (int x = x0; x < x0 + 3; ++x) {
+      for (int y = 0; y <= 5; ++y) put(x, y, cream);
+      put(x, 7, cream); put(x, 8, cream);
+    }
+  }
+}
+
+// GOOD (and a good shift): the thumbs-up goose with stars twinkling around it.
+// OK (GOOSE_HAPPY): the calm goose nods twice with smiling, squinted eyes.
+// Both start and end in the same still frame.
+static const unsigned long GM_NOD_STEP_MS = 110, GM_STARS_MS = 1000;
+static int gmNodOffset(unsigned long elapsed) {
+  static const int8_t nod[] = {0, 1, 2, 2, 1, 0, 1, 2, 2, 1, 0};
+  const unsigned long step = elapsed / GM_NOD_STEP_MS;
+  return step < sizeof(nod) ? nod[step] : 0;
+}
+static int gmStarPhase(unsigned long elapsed) {
+  return elapsed < GM_STARS_MS ? int(elapsed / 100) : 0;
+}
+// TOO MUCH: glare, scold (shaking, wing up), glare, scold again, then a lasting glare.
+static const unsigned long GM_ANGRY_STEPS[] = {260, 560, 760, 1060};
+static int gmAngryStep(unsigned long elapsed) {
+  int step = 0;
+  while (step < 4 && elapsed >= GM_ANGRY_STEPS[step]) ++step;
+  return step;
+}
+static const uint16_t* gmAngryFrame(unsigned long elapsed) {
+  if (gGooseMood != GOOSE_ANGRY) return nullptr;
+  return PourAngry::frames[gmAngryStep(elapsed) % 2];
+}
+static int gmAngryShake(unsigned long elapsed) {
+  if (gGooseMood != GOOSE_ANGRY || gmAngryStep(elapsed) % 2 == 0) return 0;
+  return (elapsed / 45) % 2 ? 1 : -1;
+}
+
+// A redraw is due when this changes.
+static int gmMoodFrame(unsigned long elapsed) {
+  if (gGooseMood == GOOSE_ANGRY) return gmAngryStep(elapsed) * 4 + gmAngryShake(elapsed) + 1;
+  if (gGooseMood == GOOSE_HAPPY) return gmNodOffset(elapsed) + 10 * int(elapsed / GM_NOD_STEP_MS > 0);
+  if (gGooseMood == GOOSE_THUMBS_UP || gGooseMood == GOOSE_DELIGHTED) return gmStarPhase(elapsed);
+  return 0;
+}
+
+static void gmDrawStars(uint16_t *buffer, int phase) {
+  if (!phase) return;
+  // x < 108: the area right of the sprite stays clear of every reaction.
+  static const int8_t stars[][3] = {{14, 18, 0}, {98, 10, 3}, {8, 50, 5}, {28, 4, 2}};
+  for (const auto &s : stars) {
+    const int age = phase - 1 - s[2];
+    if (age < 0 || age > 4) continue;
+    const int arm = age == 2 ? 3 : (age == 1 || age == 3) ? 2 : 1;
+    for (int d = -arm; d <= arm; ++d) {
+      const int x = s[0] + d, y = s[1] + d;
+      if (x >= 0 && x < GM_EW) buffer[s[1] * GM_EW + x] = 0xffff;
+      if (y >= 0 && y < GM_EH) buffer[y * GM_EW + s[0]] = 0xffff;
+    }
+  }
+}
+
+static void gmDrawHappyEyes(uint16_t *buffer, int dy) {
+  const uint16_t ink = PourArt::body[22 * 108 + 57];
+  for (int y = 17; y <= 28; ++y)
+    for (int x = 50; x <= 61; ++x) {
+      const float ex = x - 55.5f, ey = y - 22.5f;
+      if (ex * ex + ey * ey < 27) buffer[(y + dy) * GM_EW + x] = 0xef1a;
+    }
+  for (int x = 53; x <= 58; ++x) buffer[(21 + dy) * GM_EW + x] = ink;
+  buffer[(22 + dy) * GM_EW + 52] = buffer[(22 + dy) * GM_EW + 59] = ink;
+  buffer[(23 + dy) * GM_EW + 51] = buffer[(23 + dy) * GM_EW + 60] = ink;
+}
+
+// The tap follows the dial: the knurled grip rolls and the cross handle on the valve
+// turns with the magnet's absolute angle, one dial turn = one turn of both.
+static int gmTapGripFrame() {
+  return int(gTapTurn * TapArt::gripGrooves * TapArt::gripFrames) % TapArt::gripFrames;
+}
+static int gmTapCrossFrame() {
+  return int(gTapTurn * 4 * TapArt::crossFrames) % TapArt::crossFrames;
+}
+
 static void gmDrawGoose(unsigned long elapsed) {
   uint16_t *buffer = gmGoose->getBuffer();
   const uint16_t *reaction = gmReactionRows(elapsed);
-  const bool blink = elapsed % 3200 >= 3070;
-  const uint16_t *classic = gGooseMood == GOOSE_SAD ? gooseSad :
-                            gGooseMood == GOOSE_ANGRY ? gooseSpill : goosePerfect;
+  const bool blink = gGooseMood == GOOSE_IDLE && elapsed % 3200 >= 3070;
+  const int nod = gGooseMood == GOOSE_HAPPY ? gmNodOffset(elapsed) : 0;
+  const uint16_t *angry = gmAngryFrame(elapsed);
+  const int shake = gmAngryShake(elapsed);
+  static const int neckCut = 40; // Rows above this (the head) move down while nodding.
   for (int y=0; y<GM_EH; ++y) {
     uint16_t *line = buffer+y*GM_EW;
     memcpy(line, barScene+(GM_EY-BAR_Y+y)*BAR_W+GM_EX, GM_EW*sizeof(*line));
+    // The grip sits behind the goose's patch: the turned frame goes in first.
+    const int gy = GM_EY + y - TapArt::gripY;
+    if (gTapGrip && gy >= 0 && gy < TapArt::gripH)
+      for (int x = 0; x < TapArt::gripW; ++x)
+        line[TapArt::gripX - GM_EX + x] = pgm_read_word(TapArt::grip[gTapGrip] + gy * TapArt::gripW + x);
     if (y>=PourReaction::size) continue;
-    const uint16_t *src;
-    int left=0, width=PourReaction::size;
-    if (reaction) {
-      src = PourReaction::pixels[reaction[y]];
-    } else if (gGooseMood == GOOSE_IDLE) {
-      src = PourArt::body+y*width;
-    } else {
-      const int sy=y-3;
-      if (sy<0 || sy>=GOOSE_H) continue;
-      src=classic+sy*GOOSE_W;
-      left=5;
-      width=GOOSE_W;
-    }
+    const int width=PourReaction::size;
+    // SAD has no art yet: it shows the calm goose.
+    const int sy = y < neckCut + nod ? y - nod : y;
+    if (sy < 0) continue;
+    const uint16_t *src = reaction ? PourReaction::pixels[reaction[y]]
+                        : angry ? angry + y*width : PourArt::body+sy*width;
     for (int x=0; x<width; ++x) {
       uint16_t pixel=src[x];
-      if (gGooseMood==GOOSE_IDLE && blink && x>=48 && x<=61 && y>=16 && y<=29)
+      if (blink && x>=48 && x<=61 && y>=16 && y<=29)
         pixel=(y==23 && x>=50 && x<=60) ? gBG : 0xef3b;
-      if (pixel!=GOOSE_KEY) line[left+x]=pixel;
+      if (pixel!=GOOSE_KEY && x+shake>=0 && x+shake<GM_EW) line[x+shake]=pixel;
     }
   }
-  if (gGooseMood==GOOSE_IDLE) gmDrawWing(*gmGoose, GM_EX, GM_EY);
+  if (gGooseMood == GOOSE_IDLE) gmDrawLook(buffer, blink);
+  if (gGooseMood == GOOSE_HAPPY) gmDrawHappyEyes(buffer, nod);
+  gmDrawStars(buffer, gmStarPhase(elapsed) * (gGooseMood == GOOSE_THUMBS_UP || gGooseMood == GOOSE_DELIGHTED));
+  // The pointing wing belongs to the calm goose waiting for its drink.
+  if (!reaction && !angry && gGooseMood != GOOSE_HAPPY) gmDrawWing(*gmGoose, GM_EX, GM_EY);
   tft.drawRGBBitmap(GM_EX,GM_EY,buffer,GM_EW,GM_EH);
 }
 
 static void gmSetGooseMood(GooseMood mood) {
   gGooseMood = mood;
+  gLook = gmLookFor(millis());
   gGooseSince = gGooseFrameAt = gWingAt = millis();
   gmDrawGoose(0);
 }
@@ -527,7 +689,15 @@ static void gmSetGooseMood(GooseMood mood) {
 static void gmAnimateGoose(unsigned long now) {
   if (gGooseMood!=GOOSE_IDLE) {
     const unsigned long elapsed=now-gGooseSince;
-    if (gmReactionRows(elapsed)!=gmReactionRows(gGooseFrameAt-gGooseSince)) {
+    const unsigned long before=gGooseFrameAt-gGooseSince;
+    if (gmReactionRows(elapsed)!=gmReactionRows(before) ||
+        gmMoodFrame(elapsed)!=gmMoodFrame(before)) {
+      // OK: the second "uh-huh" lands on the first nod.
+      if (gGooseMood==GOOSE_HAPPY && before<GM_NOD_STEP_MS*2 && elapsed>=GM_NOD_STEP_MS*2)
+        gameTone(BUZZER, 659, 70);
+      // Each scolding starts with a low honk.
+      if (gGooseMood==GOOSE_ANGRY && gmAngryStep(elapsed)%2==1 && gmAngryStep(before)!=gmAngryStep(elapsed))
+        gameTone(BUZZER, gmAngryStep(elapsed)==1 ? 196 : 175, 140);
       gGooseFrameAt=now;
       gmDrawGoose(elapsed);
     }
@@ -539,10 +709,37 @@ static void gmAnimateGoose(unsigned long now) {
   const int row = gmLevelRow(gWingLevel);
   const bool wasBlink = (gGooseFrameAt-gGooseSince)%3200 >= 3070;
   const bool blink = (now-gGooseSince)%3200 >= 3070;
-  if (row != gWingRow || wasBlink != blink) {
+  const GooseLook look = gmLookFor(now);
+  if (row != gWingRow || wasBlink != blink || look != gLook) {
     gWingRow = row;
+    gLook = look;
     gGooseFrameAt = now;
     gmDrawGoose(now - gGooseSince);
+  }
+}
+
+// Read the dial and redraw whatever part of the tap moved. extraTurn turns the tap
+// without a dial (the host's pour button).
+static void gmTurnTap(float extraTurn = 0) {
+#ifdef REAL_P4
+  gTapTurn = Hardware::snapshot().angle / 4096.0f;
+#endif
+  gTapTurn += extraTurn;
+  gTapTurn -= floorf(gTapTurn);
+  const int cross = gmTapCrossFrame();
+  if (cross != gTapCross) {
+    gTapCross = cross;
+    uint16_t line[TapArt::crossW];
+    for (int y = 0; y < TapArt::crossH; ++y) {
+      for (int x = 0; x < TapArt::crossW; ++x)
+        line[x] = pgm_read_word(TapArt::cross[cross] + y * TapArt::crossW + x);
+      tft.drawRGBBitmap(TapArt::crossX, TapArt::crossY + y, line, TapArt::crossW, 1);
+    }
+  }
+  const int grip = gmTapGripFrame();
+  if (grip != gTapGrip) {
+    gTapGrip = grip;
+    gmDrawGoose(gGooseFrameAt - gGooseSince);  // The grip lives inside the goose's patch.
   }
 }
 
@@ -553,11 +750,241 @@ static void gmCounterText(const char* text, int y, uint8_t size = 1) {
   tft.print(text);
 }
 
+// Coin art shared by the jar and the coins flying into it: cream face, light rim,
+// black outline so it reads on the dark wall and on other coins.
+static const int GM_COIN_W = 8, GM_COIN_H = 6;
+static const char *const GM_COIN[GM_COIN_H] = {"..####..", ".#eeee#.", "#ehhhhe#", "#esssse#", ".#eeee#.", "..####.."};
+static uint16_t gmCoinColor(char c, int x) {
+  return c == '#' ? 0x0000 : c == 'e' ? JarArt::rim : c == 's' ? 0xce16 : (x == 3 ? 0xffff : 0xef1a);
+}
+
+// The tip jar starts empty. Coins pile up in its mouth with the first tips, then
+// banknotes appear: one from $5, two from $15, three from $25.
+static void gmDrawJar(int money) {
+  using namespace JarArt;
+  static constexpr int jx = 18, jy = 120, jw = 45, jh = 30;   // Area above the front rim.
+  static constexpr int mouthY = 148;                          // Contents stay above this row.
+  uint16_t area[jw * jh];
+  for (int y = 0; y < jh; ++y)
+    memcpy(area + y * jw, barScene + (jy + y) * BAR_W + jx, jw * sizeof(uint16_t));
+  auto put = [&](int x, int y, uint16_t c) {
+    if (x >= jx && x < jx + jw && y >= jy && y <= mouthY && y < jy + jh) area[(y - jy) * jw + x - jx] = c;
+  };
+  const int notes = money >= 25 ? 3 : money >= 15 ? 2 : money >= 5 ? 1 : 0;
+  // Notes behind the coins: the original one leaning left, a mirrored one leaning
+  // right, and a third standing a little higher in the middle.
+  static const int8_t place[3][3] = {{0, 0, 0}, {14, 0, 1}, {6, -3, 0}};
+  for (int n = notes - 1; n >= 0; --n)
+    for (int y = 0; y < noteH; ++y)
+      for (int x = 0; x < noteW; ++x) {
+        const int sx = place[n][2] ? noteW - 1 - x : x;
+        const uint16_t c = pgm_read_word(note + y * noteW + sx);
+        if (c != key) put(noteX + place[n][0] + x, noteY + place[n][1] + y, c);
+      }
+  const int coins = money <= 0 ? 0 : min(6, 1 + money / 3);
+  // A mound of cream coins rising out of the mouth, each with a black outline so it
+  // stands out against both the dark mouth and the other coins.
+  static const int16_t pile[6][2] = {{33, 144}, {43, 144}, {38, 145}, {35, 141}, {41, 141}, {38, 138}};
+  for (int k = 0; k < coins; ++k)
+    for (int y = 0; y < GM_COIN_H; ++y)
+      for (int x = 0; x < GM_COIN_W; ++x)
+        if (GM_COIN[y][x] != '.') put(pile[k][0] + x, pile[k][1] + y, gmCoinColor(GM_COIN[y][x], x));
+  tft.drawRGBBitmap(jx, jy, area, jw, jh);
+}
+
+static void gmDrawClock() {
+  // The last ten seconds blink: face and digits swap every half second.
+  if (gClockFlash)
+    PourTimeClock::draw(tft, gSecs, PourTimeClock::FaceX, PourTimeClock::FaceY,
+                        PourTimeClock::DigitColor, PourTimeClock::FaceBackground);
+  else
+    PourTimeClock::draw(tft, gSecs);
+}
+
 static void gmHud() {
-  PourTimeClock::draw(tft, gSecs);
-  tft.fillRect(32, 121, 18, 12, gGlassHi);
+  gmDrawJar(gJarShown);
+  gmDrawClock();
+  tft.fillRect(32, 156, 18, 12, gGlassHi);
   tft.setTextSize(1); tft.setTextColor(gBG, gGlassHi);
-  tft.setCursor(33, 123); tft.print(gMoney);
+  tft.setCursor(33, 158); tft.print(gJarShown);
+}
+
+// Text in the dark band above the scene (streaks, best score, new record).
+static void gmBandText(const char *text) {
+  gmRestoreScene(8, 20);
+  if (!text) return;
+  const int x = (BAR_W - (int)strlen(text) * 12) / 2;
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_BLACK); tft.setCursor(x + 1, 11); tft.print(text);
+  tft.setTextColor(gGlassHi);      tft.setCursor(x, 10);     tft.print(text);
+}
+
+// Paid tips fly from the goose into the jar one coin at a time; the jar fills as
+// each lands. Each frame erases the coins (restoring what was under them) before
+// the goose and glass redraw, and draws them again afterwards.
+static const unsigned long GM_COIN_MS = 420, GM_COIN_GAP = 110;
+static int gCoinCount = 0, gCoinLanded = 0;
+static unsigned long gCoinStart = 0;
+static int gCoinX[3], gCoinY[3];
+static bool gCoinOn[3];
+static uint16_t gCoinUnder[3][GM_COIN_W * GM_COIN_H];
+
+static void gmCoinsErase() {
+  for (int i = gCoinCount - 1; i >= 0; --i)
+    if (gCoinOn[i]) {
+      tft.drawRGBBitmap(gCoinX[i], gCoinY[i], gCoinUnder[i], GM_COIN_W, GM_COIN_H);
+      gCoinOn[i] = false;
+    }
+}
+
+static void gmCoinsFinish() {
+  gmCoinsErase();
+  gCoinCount = gCoinLanded = 0;
+  if (gJarShown != gMoney) { gJarShown = gMoney; gmHud(); }
+}
+
+static void gmCoinsDraw(unsigned long now) {
+  if (!gCoinCount) return;
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  const long since = (long)(now - gCoinStart);
+  while (gCoinLanded < gCoinCount && since - (long)(gCoinLanded * GM_COIN_GAP) >= (long)GM_COIN_MS) {
+    ++gCoinLanded;
+    gameTone(BUZZER, 1568 + 220 * gCoinLanded, 30);
+    if (gCoinLanded == gCoinCount) { gJarShown = gMoney; gmHud(); }
+  }
+  const uint16_t *screen = tft.getBuffer();
+  for (int i = gCoinLanded; i < gCoinCount; ++i) {
+    const long t = since - (long)(i * GM_COIN_GAP);
+    if (t < 0) continue;
+    const float p = float(t) / GM_COIN_MS;
+    const int x = lroundf(146 + (37 - 146) * p);
+    const int y = lroundf(104 + (141 - 104) * p - 46 * sinf(PI * p));
+    gCoinX[i] = x; gCoinY[i] = y; gCoinOn[i] = true;
+    for (int yy = 0; yy < GM_COIN_H; ++yy)
+      memcpy(gCoinUnder[i] + yy * GM_COIN_W, screen + (y + yy) * BAR_W + x, GM_COIN_W * sizeof(uint16_t));
+    for (int yy = 0; yy < GM_COIN_H; ++yy)
+      for (int xx = 0; xx < GM_COIN_W; ++xx)
+        if (GM_COIN[yy][xx] != '.') tft.drawPixel(x + xx, y + yy, gmCoinColor(GM_COIN[yy][xx], xx));
+  }
+#else
+  gmCoinsFinish();
+  (void)now;
+#endif
+}
+
+// The tip jar is part of the scene art. To move it, the jar (with its coins, notes and
+// counter) is cut out of the screen: inside its columns, everything that is not bare
+// wall above the counter, plus the dark shadow under it. The counter top behind it
+// repeats every 20 px, so a copy from 40 px to the right fills the hole.
+static const int GM_JR_W = 70, GM_JR_Y = 118, GM_JR_H = GM_TABLE_Y + 5 - GM_JR_Y;
+static const int GM_JAR_X0 = 22, GM_JAR_X1 = 60;
+
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+static uint16_t gJarCut[GM_JR_W * GM_JR_H];
+static int8_t gJarShadow[2][GM_JR_Y + GM_JR_H - GM_TABLE_Y];
+
+static void gmJarPrepare() {
+  static bool ready = false;
+  if (ready) return;
+  ready = true;
+  for (int y = GM_TABLE_Y; y < GM_JR_Y + GM_JR_H; ++y) {
+    int lo = 127, hi = -1;
+    for (int x = GM_JAR_X0; x <= GM_JAR_X1; ++x)
+      if (barScene[y * BAR_W + x] == GM_WALL) { lo = min(lo, x); hi = max(hi, x); }
+    gJarShadow[0][y - GM_TABLE_Y] = hi < 0 ? 127 : lo - 1;
+    gJarShadow[1][y - GM_TABLE_Y] = hi < 0 ? -1 : hi + 1;
+  }
+}
+static bool gmJarShadowAt(int x, int y) {
+  return y >= GM_TABLE_Y && x >= gJarShadow[0][y - GM_TABLE_Y] && x <= gJarShadow[1][y - GM_TABLE_Y];
+}
+static uint16_t gmJarBare(int x, int y) {
+  if (x < GM_JAR_X0 || x > GM_JAR_X1) return barScene[y * BAR_W + x];
+  return y < GM_TABLE_Y ? GM_WALL : barScene[y * BAR_W + x + 40];
+}
+static bool gmJarOwns(int x, int y, uint16_t c) {
+  if (x < GM_JAR_X0 || x > GM_JAR_X1) return false;
+  return y < GM_TABLE_Y ? c != GM_WALL : gmJarShadowAt(x, y);
+}
+// Copy the jar as it is on screen now.
+static void gmJarCapture() {
+  gmJarPrepare();
+  const uint16_t *screen = tft.getBuffer();
+  for (int y = 0; y < GM_JR_H; ++y)
+    memcpy(gJarCut + y * GM_JR_W, screen + (GM_JR_Y + y) * BAR_W, GM_JR_W * sizeof(uint16_t));
+}
+// Draw the cut-out jar moved by (dx, dy). When lifted, the shadow stays on the counter.
+// present = false draws the counter without any jar.
+static void gmJarAt(int dx, int dy, bool present = true) {
+  uint16_t line[GM_JR_W];
+  for (int y = GM_JR_Y; y < GM_JR_Y + GM_JR_H; ++y) {
+    for (int x = 0; x < GM_JR_W; ++x) {
+      uint16_t c = dy && gmJarShadowAt(x, y) ? GM_WALL : gmJarBare(x, y);
+      const int sx = x - dx, sy = y - dy;
+      if (present && sx >= 0 && sx < GM_JR_W && sy >= GM_JR_Y && sy < GM_JR_Y + GM_JR_H) {
+        const uint16_t j = gJarCut[(sy - GM_JR_Y) * GM_JR_W + sx];
+        if (gmJarOwns(sx, sy, j)) c = j;
+      }
+      line[x] = c;
+    }
+    tft.drawRGBBitmap(0, y, line, GM_JR_W, 1);
+  }
+}
+#endif
+
+// Title: the counter waits without a jar.
+static void gmJarHide() {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  gmJarPrepare();
+  gmJarAt(0, 0, false);
+#endif
+}
+
+// Shift start: an empty jar slides in from the left and settles with a little rock.
+static void gmJarSlideIn() {
+  gmHud();
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  if (gmInstant) return;
+  // The title hid the jar: put the scene's jar back, fill it, cut it out.
+  for (int y = GM_JR_Y; y < GM_JR_Y + GM_JR_H; ++y)
+    tft.drawRGBBitmap(0, y, barScene + y * BAR_W, GM_JR_W, 1);
+  gmHud();
+  gmJarCapture();
+  gmJarAt(-64, 0);
+  const unsigned long start = millis(), ms = 360;
+  while (true) {
+    const unsigned long now = millis();
+    const float p = min(1.0f, float(now - start) / ms);
+    // Ease out with a small overshoot past its place, then back.
+    const float q = 1 - p;
+    const float e = 1 - q * q * q - 0.12f * sinf(PI * p) * q * 4;
+    gmJarAt(int(lroundf(-64 * (1 - e))), 0);
+    gmAnimateGoose(now);
+    if (p >= 1) break;
+    delay(20);
+  }
+  gmJarAt(0, 0);
+  gameTone(BUZZER, 1319, 25);
+  gRoundStart += millis() - start;
+#endif
+}
+
+// Hops of the jar (with its coins jingling): end of shift, and a shake for a record.
+static void gmJarHop(int height, unsigned long ms, unsigned hz) {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  const unsigned long start = millis();
+  while (true) {
+    const float p = min(1.0f, float(millis() - start) / ms);
+    gmJarAt(0, -int(lroundf(height * sinf(PI * p))));
+    if (p >= 1) break;
+    delay(20);
+  }
+  gameTone(BUZZER, hz, 30);
+  delay(40);
+  gameTone(BUZZER, hz * 5 / 4, 25);
+#else
+  (void)height; (void)ms; (void)hz;
+#endif
 }
 
 // Preserve the 100x160 simulation coordinates; scale only the rendering.
@@ -574,7 +1001,86 @@ static void gmParticle(int x,int y,uint16_t c) {
 }
 static int gmWaterX(float x) { return GM_MUG_X+6+lroundf(x*29/(W_CW-1)); }
 
-static void gmDrawGlass(bool streaming, int sx) {
+// Overflow: foam heaps over the rim, beer runs down the outside of the mug and pools
+// on the counter. It grows with the time since the spill.
+static const uint16_t GM_SPILL_PUDDLE = 0x8410;
+static unsigned long gmSpillAge() {
+  if (!gSpillOccurred && !gmSpilled()) return 0;
+  return gSpillAt ? millis() - gSpillAt + 1 : 1;
+}
+static void gmSpillPixel(int x, int y, uint16_t c) {
+  if (x >= GM_GX && x < GM_GX + GM_CW && y >= GM_GY && y < GM_GY + GM_CH)
+    gmGlass->getBuffer()[(y - GM_GY) * GM_CW + x - GM_GX] = c;
+}
+// Under the mug: the puddle spreads out to both sides of the base.
+static void gmDrawPuddle(unsigned long age) {
+  if (!age) return;
+  const int spread = min(9, 2 + (int)(age / 120));
+  for (int y = 180; y <= 184; ++y) {
+    const int inset = abs(y - 182);   // Lens shape.
+    for (int x = 205 - spread + inset; x <= 246 + spread - inset; ++x)
+      gmSpillPixel(x, y, y == 180 ? gTop : y == 184 ? gDeep : gWater);
+  }
+}
+// Over the mug: a cloud of foam on the rim with tongues hanging over the front, and
+// beer running down both walls to the counter. Shapes go into a mask first, so the
+// whole spill gets one dark outline and reads on the glass and on the wall.
+static void gmDrawOverflow(unsigned long age) {
+  if (!age) return;
+  static uint8_t mask[GM_CW * GM_CH];   // 0 empty, 1 foam, 2 beer.
+  memset(mask, 0, sizeof(mask));
+  auto put = [](int x, int y, uint8_t v) {
+    if (x >= GM_GX && x < GM_GX + GM_CW && y >= GM_GY && y < GM_GY + GM_CH) {
+      uint8_t &m = mask[(y - GM_GY) * GM_CW + x - GM_GX];
+      if (v > m || v == 1) m = v;
+    }
+  };
+  // Cloud: round lumps along the rim that swell a little as the foam keeps coming.
+  const float swell = min(1.0f, age / 400.0f);
+  static const int16_t lumps[][3] = {{203, 126, 4}, {247, 127, 4}, {207, 123, 4}, {214, 120, 5}, {222, 119, 5}, {230, 120, 5}, {238, 121, 5}, {244, 124, 4}};
+  const int bob = (age / 160) % 2;
+  for (const auto &l : lumps) {
+    const float r = l[2] * (0.6f + 0.4f * swell);
+    const int cy = l[1] + 4 - (int)(4 * swell) + ((l[0] / 8 + bob) % 2);
+    for (int y = cy - (int)r; y <= cy + (int)r; ++y)
+      for (int x = l[0] - (int)r; x <= l[0] + (int)r; ++x)
+        if ((x - l[0]) * (x - l[0]) + (y - cy) * (y - cy) <= r * r) put(x, y, 1);
+  }
+  for (int y = 124; y <= 130; ++y)
+    for (int x = 205; x <= 246; ++x) put(x, y, 1);
+  // Tongues of foam over the front and beer down the walls: x, width, delay, longest.
+  static const int16_t runs[][5] = {
+    {202, 5, 0, 47, 2}, {242, 5, 90, 42, 2},                       // Beer down the walls.
+    {209, 5, 40, 9, 1}, {219, 4, 180, 5, 1}, {227, 6, 70, 13, 1}, {237, 4, 240, 7, 1}};  // Foam.
+  for (const auto &r : runs) {
+    if ((long)age < r[2]) continue;
+    const int len = min((int)r[3], (int)((age - r[2]) / (r[4] == 2 ? 16 : 45)));
+    const int bottom = 130 + len;
+    for (int y = 128; y <= bottom + 1; ++y) {
+      // Narrow neck, round drop at the end.
+      const int w = y >= bottom ? r[1] : max(2, r[1] - 1);
+      const int x0 = r[0] + (r[1] - w) / 2 - (y == bottom ? 0 : 0);
+      for (int x = x0; x < x0 + w; ++x)
+        if (!(y == bottom + 1 && (x == x0 || x == x0 + w - 1))) put(x, y, y < 133 ? 1 : (uint8_t)r[4]);
+    }
+  }
+  uint16_t *buf = gmGlass->getBuffer();
+  const int sparkle = age / 120;
+  for (int y = 1; y < GM_CH - 1; ++y)
+    for (int x = 1; x < GM_CW - 1; ++x) {
+      const uint8_t m = mask[y * GM_CW + x];
+      if (!m) continue;
+      const bool edge = !mask[y * GM_CW + x - 1] || !mask[y * GM_CW + x + 1] ||
+                        !mask[(y - 1) * GM_CW + x] || !mask[(y + 1) * GM_CW + x];
+      uint16_t c;
+      if (edge) c = 0x0000;
+      else if (m == 1) c = ((x * 3 + y * 7 + sparkle) % 17 == 0) ? gTop : (mask[(y + 2 < GM_CH ? y + 2 : y) * GM_CW + x] ? gBub : gTop);
+      else c = !mask[y * GM_CW + x - 2] ? gTop : gWater;
+      buf[y * GM_CW + x] = c;
+    }
+}
+
+static void gmDrawGlass(bool streaming, int sx, bool blit = true) {
   uint16_t *buffer=gmGlass->getBuffer();
   for (int y=0; y<GM_CH; ++y)
     memcpy(buffer+y*GM_CW,barScene+(GM_GY-BAR_Y+y)*BAR_W+GM_GX,GM_CW*sizeof(uint16_t));
@@ -593,7 +1099,7 @@ static void gmDrawGlass(bool streaming, int sx) {
   }
   if (streaming) {
     for (int x=226; x<=227; ++x)
-      for (int y=72; y<=gmWaterY(wSurf(wCol(sx))-gFoamHeight); ++y)
+      for (int y=GM_GY; y<=gmWaterY(wSurf(wCol(sx))-gFoamHeight); ++y)
         if (y<GM_TOP || gmInside(x,y))
           gmGlass->drawPixel(x-GM_GX,y-GM_GY,x==226 ? gTop : gBub);
   }
@@ -604,6 +1110,8 @@ static void gmDrawGlass(bool streaming, int sx) {
   static_assert(GM_CW == 62 && GM_MUG_X >= GM_GX && GM_MUG_Y >= GM_GY &&
                 GM_MUG_X+52 <= GM_GX+GM_CW && GM_MUG_Y+64 <= GM_GY+GM_CH,
                 "Mug runs require an unclipped, unrotated canvas");
+  const unsigned long spillAge = gmSpillAge();
+  gmDrawPuddle(spillAge);
   const int mugOrigin=(GM_MUG_Y-GM_GY)*GM_CW+GM_MUG_X-GM_GX;
   for (const auto &run : MugRuns::runs)
     memcpy(buffer+mugOrigin+run.destination, PourArt::mug+run.source,
@@ -615,9 +1123,101 @@ static void gmDrawGlass(bool streaming, int sx) {
     if (row < GM_BOTTOM-GM_TOP)
       for (int k=0; k<3 && x+k<=right; ++k) gmParticle(x+k,GM_TOP+row+1,gBG);
   }
-  if (gmSpilled())
-    gmGlass->drawFastVLine(GM_MUG_X-GM_GX,GM_TOP-GM_GY,52,gTop);
-  tft.drawRGBBitmap(GM_GX,GM_GY,buffer,GM_CW,GM_CH);
+  gmDrawOverflow(spillAge);
+  if (gmState == GM_RESULT && gResultLevel >= 0) {
+    // Where the pour was measured: a solid black line and a pointer left of the mug.
+    const int mr = gmLevelRow(min(gResultLevel, GM_MAX_LEVEL));
+    const int my = GM_TOP + mr;
+    for (int x = GM_MUG_X + PourArt::left[mr] + 1; x < GM_MUG_X + PourArt::right[mr]; ++x)
+      gmParticle(x, my, gBG);
+    for (int k = 0; k < 3; ++k)
+      gmGlass->drawFastVLine(GM_MUG_X - 6 + k - GM_GX, my - (2 - k) - GM_GY, 1 + 2 * (2 - k), gGlassHi);
+  }
+  if (blit) tft.drawRGBBitmap(GM_GX,GM_GY,buffer,GM_CW,GM_CH);
+}
+
+// Customer change. The served mug slides down the counter towards the guest, then a
+// fresh one drops in under the tap from above. On the way down from the top it passes
+// behind the tap and anything else on the wall. The round clock waits meanwhile.
+static const unsigned long GM_MUG_OUT_MS = 280, GM_MUG_GAP_MS = 80, GM_MUG_IN_MS = 260, GM_MUG_BOUNCE_MS = 100;
+
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+// back: what the mug columns look like without a mug; the mug itself is whatever in the
+// glass canvas differs from the bare scene.
+static void gmMugFrame(const uint16_t *back, int dy) {
+  const uint16_t *mug = gmGlass->getBuffer();
+  uint16_t line[GM_CW];
+  for (int y = 0; y < 240; ++y) {
+    memcpy(line, back + y * GM_CW, sizeof(line));
+    const int sy = y - GM_GY - dy;
+    if (sy >= 0 && sy < GM_CH) {
+      const uint16_t *bare = barScene + (GM_GY + sy) * BAR_W + GM_GX;
+      for (int x = 0; x < GM_CW; ++x) {
+        const uint16_t c = mug[sy * GM_CW + x];
+        if (c == bare[x]) continue;
+        if (y < GM_TABLE_Y && line[x] != GM_WALL) continue;  // Behind the tap.
+        line[x] = c;
+      }
+    }
+    tft.drawRGBBitmap(GM_GX, y, line, GM_CW, 1);
+  }
+}
+#endif
+
+// Runs one animation phase: shape(p) gives the mug offset for p in 0..1.
+template <typename Shape>
+static void gmMugMove(const uint16_t *back, unsigned long ms, Shape shape) {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  const unsigned long start = millis();
+  while (true) {
+    const unsigned long now = millis();
+    const float p = min(1.0f, float(now - start) / ms);
+    gmAnimateGoose(now);
+    gmMugFrame(back, shape(p));
+    if (p >= 1) break;
+    delay(20);
+  }
+#else
+  (void)back; (void)ms; (void)shape;
+#endif
+}
+
+// serveOld: slide the current mug away first. fresh() resets the drink for the next
+// customer; the new mug is drawn from that state.
+template <typename Fresh>
+static void gmSwapMug(bool serveOld, Fresh fresh) {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  uint16_t *back = gmInstant ? nullptr : new (std::nothrow) uint16_t[GM_CW * 240];
+  if (back) {
+    const unsigned long started = millis();
+    const uint16_t *screen = tft.getBuffer();
+    for (int y = 0; y < 240; ++y) {
+      const bool glass = y >= GM_GY && y < GM_GY + GM_CH;
+      memcpy(back + y * GM_CW, (glass ? barScene : screen) + y * BAR_W + GM_GX, GM_CW * sizeof(uint16_t));
+    }
+    if (serveOld) {
+      gameTone(BUZZER, 260, 50);
+      gmMugMove(back, GM_MUG_OUT_MS, [](float p) { return int(lroundf(135 * p * p)); });
+    } else {
+      gmMugFrame(back, 240);   // Off screen: just the bare counter.
+    }
+    fresh();
+    gmDrawGlass(false, 0, false);
+    gmMugMove(back, GM_MUG_GAP_MS, [](float) { return 240; });
+    gmMugMove(back, GM_MUG_IN_MS, [](float p) { return int(lroundf(-(GM_GY + GM_CH) * (1 - p * p))); });
+    gameTone(BUZZER, 1760, 25);
+    gmMugMove(back, GM_MUG_BOUNCE_MS, [](float p) { return int(lroundf(-4 * sinf(PI * p))); });
+    gameTone(BUZZER, 2349, 15);
+    delete[] back;
+    const unsigned long spent = millis() - started;
+    gRoundStart += spent; gWingAt = millis();
+    gmDrawGlass(false, 0);
+    return;
+  }
+#endif
+  (void)serveOld;
+  fresh();
+  gmDrawGlass(false, 0);
 }
 
 static void gmStep(float flow, int sx) {
@@ -645,7 +1245,7 @@ static void gmStep(float flow, int sx) {
     spawnBubble(random(8, W_CW - 8), W_CH - 8, 1 + random(2));
   // Overflow waits for BTN3 too. Remember the spill and discard excess
   // liquid instead of letting the simulated volume grow without bounds.
-  if (gmSpilled()) gSpillOccurred = true;
+  if (gmSpilled() && !gSpillOccurred) { gSpillOccurred = true; gSpillAt = millis(); }
   const float total=gmFillHeight();
   if (total > GM_MAX_LEVEL) {
     const float keep=GM_MAX_LEVEL/total;
@@ -690,18 +1290,22 @@ static void gmDialReset() {
   gDialMoveAt = 0;
 }
 
-static void gmNewCustomer() {
-  gDialStreamVisible = false;
-  gmDialReset();
-  gTarget = random(30, 121);
-  gFoamHeight = 0;
-  gSpillOccurred = false;
-  wReset();
-  wLevel = 0;
+static void gmNewCustomer(bool serveOld = false) {
+  gmCoinsFinish();
   // Clear the previous customer's result using the original wood grain.
-  gmRestoreScene(171,16);
-  gmDrawGlass(false, 0);
+  gmRestoreScene(194,18);
   gmSetGooseMood(GOOSE_IDLE);
+  gmSwapMug(serveOld, [] {
+    gResultLevel = -1;
+    gDialStreamVisible = false;
+    gmDialReset();
+    gTarget = random(30, 121);
+    gFoamHeight = 0;
+    gSpillOccurred = false;
+    gSpillAt = 0;
+    wReset();
+    wLevel = 0;
+  });
 }
 
 static void gmTitle() {
@@ -711,32 +1315,226 @@ static void gmTitle() {
   gWingLevel=gTarget; gWingRow=gmLevelRow(gTarget); gWingAt=millis();
   PourTimeClock::draw(tft, GM_ROUND_MS/1000);
   gmDrawGlass(false, 0);
+  gmJarHide();
   gmSetGooseMood(GOOSE_IDLE);
-  gmCounterText("POUR TIME", 166, 2);
-  gmCounterText(TXT_POUR_HINT, 188);
-  gmCounterText(TXT_POUR_START, 201);
+  char best[16] = {};
+  if (gBest > 0) snprintf(best, sizeof(best), "BEST $%d", gBest);
+  gmBandText(gBest > 0 ? best : nullptr);
+  gmCounterText("POUR TIME", 196, 2);
+  gmCounterText(TXT_POUR_HINT, 215);
+  gmCounterText(TXT_POUR_START, 227);
   gmState = GM_TITLE;
 }
 
 static void gmOver() {
-  if (gMoney > gBest) {
+  gmCoinsFinish();
+  const bool record = gMoney > gBest;
+  if (record) {
     gBest = gMoney;
     prefs.putUInt("best", gBest);
   }
-  gSecs = 0;
-  gmRestoreScene(160,64); // Keep the bar visible during the transition.
+  gSecs = 0; gClockFlash = 0;
+  gResultLevel = -1;
+  gmRestoreScene(GM_TEXT_Y,240-GM_TEXT_Y); // Keep the bar visible during the transition.
   gmHud();
   gmDrawGlass(false, 0);
-  tft.setTextSize(2); tft.setTextColor(gBG);
-  tft.setCursor(112, 170); tft.print("TIME UP!");
-  tft.setTextSize(1); tft.setCursor(124, 194);
-  tft.print("Best $"); tft.print(gBest);
-  gmCounterText(TXT_POUR_AGAIN, 207);
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  // The jar hops twice, coins jingling, before the summary: the tips are counted.
+  if (!gmInstant && gMoney > 0) {
+    gmJarCapture();
+    gmJarHop(9, 280, 1568);
+    gmJarHop(3, 160, 2093);
+    gmJarAt(0, 0);
+  }
+#endif
+  gmCounterText("TIME UP!", 196, 2);
+  // Shift summary: tips earned, perfect pours, best streak, record.
+  char line[40];
+  snprintf(line, sizeof(line), "TIPS $%d  PERFECT %d  STREAK %d", gMoney, gPerfects, gBestStreak);
+  gmCounterText(line, 215);
+  gmCounterText(TXT_POUR_AGAIN, 227);
+  if (record) gmBandText("NEW BEST!");
+  else { snprintf(line, sizeof(line), "BEST $%d", gBest); gmBandText(line); }
   gmSetGooseMood(gMoney >= 15 ? GOOSE_DELIGHTED :
                  (gMoney > 0 ? GOOSE_HAPPY : GOOSE_SAD));
   gOverAt = millis();
   gmState = GM_OVER;
-  gameTone(BUZZER, 330, 300);
+  if (record) {
+    static const unsigned fanfare[] = {523, 659, 784, 1047};
+    for (unsigned hz : fanfare) {
+      gameTone(BUZZER, hz, 90);
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+      // The jar shakes with joy through the fanfare.
+      if (!gmInstant) {
+        gmJarCapture();
+        for (int k = 0; k < 5; ++k) { gmJarAt(k % 2 ? 1 : -1, 0); delay(20); }
+        gmJarAt(0, 0);
+        continue;
+      }
+#endif
+      delay(100);
+    }
+  } else {
+    gameTone(BUZZER, 330, 300);
+  }
+}
+
+// PERFECT: a close-up reward card slides over the bar, the rays pulse outward, the foam
+// twinkles and the caption drops in; then the card slides away. The round clock pauses.
+static const unsigned long GM_CARD_IN_MS = 260, GM_CARD_HOLD_MS = 1300, GM_CARD_OUT_MS = 240;
+
+static void gmCardText(GFXcanvas16 &c, const char *text, int x, int y, uint8_t size) {
+  c.setTextSize(size);
+  c.setTextColor(ILI9341_BLACK);
+  for (int d = 1; d <= size; ++d) { c.setCursor(x + d, y + d); c.print(text); }
+  c.setTextColor(PerfectCard::palette[PerfectCard::hi]);
+  c.setCursor(x, y); c.print(text);
+}
+
+static void gmPerfectCard(int tip) {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  using namespace PerfectCard;
+  GameCanvas16 frame(width, height), under(width, height);
+  if (!frame.getBuffer() || !under.getBuffer()) return;
+  memcpy(under.getBuffer(), tft.getBuffer(), width * height * sizeof(uint16_t));
+  static const int16_t twinkle[][2] = {{226, 104}, {252, 98}, {276, 106}};
+  char tipText[8];
+  snprintf(tipText, sizeof(tipText), "+$%d", tip);
+  const unsigned long total = GM_CARD_IN_MS + GM_CARD_HOLD_MS + GM_CARD_OUT_MS;
+  const unsigned long start = millis();
+  int chime = 0;
+  while (!gamesMenuRequested) {
+    const unsigned long t = millis() - start;
+    if (t >= total) break;
+    int offset = 0; // Card's left edge on screen.
+    if (t < GM_CARD_IN_MS)
+      offset = width - width * UiMotion::ease(t, GM_CARD_IN_MS) / UiMotion::full;
+    else if (t >= GM_CARD_IN_MS + GM_CARD_HOLD_MS)
+      offset = -width * UiMotion::ease(t - GM_CARD_IN_MS - GM_CARD_HOLD_MS, GM_CARD_OUT_MS) / UiMotion::full;
+    const unsigned long shown = t > GM_CARD_IN_MS ? t - GM_CARD_IN_MS : 0;
+    uint16_t pal[16];
+    memcpy(pal, palette, sizeof(pal));
+    const int lead = (t / 110) % rayGroups; // Brightest ray group, moving outward.
+    for (int g = 0; g < rayGroups; ++g) {
+      const int behind = (lead - g + rayGroups) % rayGroups;
+      pal[ray0 + g] = behind == 0 ? palette[hi] : behind == 1 ? palette[body] : palette[shade];
+    }
+    const bool flash = t >= GM_CARD_IN_MS && shown < 50;
+    uint16_t *out = frame.getBuffer();
+    const uint16_t *old = under.getBuffer();
+    for (int y = 0; y < height; ++y) {
+      const uint8_t *row = pixels + y * (width / 2);
+      for (int x = 0; x < width; ++x) {
+        const int cx = x - offset;
+        uint16_t c;
+        if (cx < 0 || cx >= width) c = old[y * width + x];
+        else if (flash) c = palette[hi];
+        else {
+          const uint8_t pair = pgm_read_byte(row + cx / 2);
+          c = pal[(cx & 1) ? (pair & 15) : (pair >> 4)];
+        }
+        out[y * width + x] = c;
+      }
+    }
+    if (!flash) {
+      for (int i = 0; i < 3; ++i) {
+        if (((shown / 140) + i) % 3) continue;
+        const int x = twinkle[i][0] + offset, y = twinkle[i][1];
+        frame.drawFastHLine(x - 2, y, 5, 0xffff);
+        frame.drawFastVLine(x, y - 2, 5, 0xffff);
+      }
+      if (shown >= 60) {
+        // Drop in from above with a small overshoot.
+        const unsigned long a = shown - 60;
+        const int p = UiMotion::ease(a, 220);
+        const int bounce = a < 220 ? 0 : a < 320 ? (int)(4 * sinf((a - 220) * PI / 100)) : 0;
+        gmCardText(frame, "PERFECT!", 168 + offset, -24 + 44 * p / UiMotion::full - bounce, 3);
+      }
+      if (shown >= 300) gmCardText(frame, tipText, 214 + offset, 50, 2);
+    }
+    tft.drawRGBBitmap(0, 0, out, width, height);
+    if (t >= GM_CARD_IN_MS && chime < 3 && shown >= (unsigned long)chime * 90) {
+      static const unsigned notes[] = {784, 988, 1319};
+      gameTone(BUZZER, notes[chime], 70);
+      ++chime;
+    }
+    delay(UiMotion::frameMs);
+  }
+  tft.drawRGBBitmap(0, 0, under.getBuffer(), width, height);
+  gRoundStart += millis() - start; // The card does not use up the shift.
+#else
+  (void)tip;
+#endif
+}
+
+// SPILLED: a close-up of the goose screaming at the overflowing mug. The card slides
+// in, shakes with the scream, the shock strokes flicker and the caption drops in.
+static const unsigned long GM_SPILL_HOLD_MS = 1500;
+
+static void gmSpillCard() {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  using namespace SpillCard;
+  GameCanvas16 frame(width, height), under(width, height);
+  if (!frame.getBuffer() || !under.getBuffer()) return;
+  memcpy(under.getBuffer(), tft.getBuffer(), width * height * sizeof(uint16_t));
+  const unsigned long total = GM_CARD_IN_MS + GM_SPILL_HOLD_MS + GM_CARD_OUT_MS;
+  const unsigned long start = millis();
+  int sound = 0;
+  while (!gamesMenuRequested) {
+    const unsigned long t = millis() - start;
+    if (t >= total) break;
+    int offset = 0;
+    if (t < GM_CARD_IN_MS)
+      offset = width - width * UiMotion::ease(t, GM_CARD_IN_MS) / UiMotion::full;
+    else if (t >= GM_CARD_IN_MS + GM_SPILL_HOLD_MS)
+      offset = -width * UiMotion::ease(t - GM_CARD_IN_MS - GM_SPILL_HOLD_MS, GM_CARD_OUT_MS) / UiMotion::full;
+    const unsigned long shown = t > GM_CARD_IN_MS ? t - GM_CARD_IN_MS : 0;
+    // The scream shakes the picture, hard at first, then calming down.
+    int sx = 0, sy = 0;
+    if (t >= GM_CARD_IN_MS && shown < 900) {
+      const int a = 4 - (int)shown * 4 / 900;
+      const int step = shown / 40;
+      sx = step % 2 ? a : -a;
+      sy = step % 3 == 0 ? a / 2 : 0;
+    }
+    // Shock strokes: one group bright, one dim, one gone; the pattern jumps round.
+    uint16_t pal[16];
+    memcpy(pal, palette, sizeof(pal));
+    const int lead = (t / 70) % rayGroups;
+    for (int g = 0; g < rayGroups; ++g) {
+      const int behind = (lead - g + rayGroups) % rayGroups;
+      pal[ray0 + g] = behind == 0 ? palette[hi] : behind == 1 ? palette[body] : palette[bg];
+    }
+    uint16_t *out = frame.getBuffer();
+    const uint16_t *old = under.getBuffer();
+    for (int y = 0; y < height; ++y) {
+      const int cy = constrain(y - sy, 0, height - 1);
+      const uint8_t *row = pixels + cy * (width / 2);
+      for (int x = 0; x < width; ++x) {
+        const int left = x - offset;
+        if (left < 0 || left >= width) { out[y * width + x] = old[y * width + x]; continue; }
+        const int cx = constrain(left - sx, 0, width - 1);
+        const uint8_t pair = pgm_read_byte(row + cx / 2);
+        out[y * width + x] = pal[(cx & 1) ? (pair & 15) : (pair >> 4)];
+      }
+    }
+    if (shown >= 120) {
+      const unsigned long a = shown - 120;
+      const int p = UiMotion::ease(a, 200);
+      const int bounce = a >= 200 && a < 300 ? (int)(4 * sinf((a - 200) * PI / 100)) : 0;
+      gmCardText(frame, "SPILLED!", 172 + offset + sx, -24 + 101 * p / UiMotion::full - bounce, 3);
+    }
+    tft.drawRGBBitmap(0, 0, out, width, height);
+    // A falling wail, then a low honk.
+    if (t >= GM_CARD_IN_MS && sound < 8 && shown >= (unsigned long)sound * 60) {
+      gameTone(BUZZER, sound < 7 ? 1300 - sound * 140 : 175, sound < 7 ? 60 : 220);
+      ++sound;
+    }
+    delay(UiMotion::frameMs);
+  }
+  tft.drawRGBBitmap(0, 0, under.getBuffer(), width, height);
+  gRoundStart += millis() - start; // The card does not use up the shift.
+#endif
 }
 
 static void gmServe() {
@@ -752,10 +1550,11 @@ static void gmServe() {
     mood = GOOSE_OVERFLOW;
     msg = "SPILLED!";
   } else if (err <= 3) {
+    // Back-to-back perfect pours multiply the tip: x2, then x3.
     mood = GOOSE_THUMBS_UP;
-    tip = 5; msg = "PERFECT +$5";
+    tip = 5 * min(gStreak + 1, 3); msg = "PERFECT";
   } else if (err <= 8) {
-    mood = GOOSE_HAPPY;
+    mood = GOOSE_THUMBS_UP;
     tip = 3; msg = "GOOD +$3";
   } else if (err <= 16) {
     mood = GOOSE_HAPPY;
@@ -764,25 +1563,50 @@ static void gmServe() {
     mood = GOOSE_CHEEK_TEAR;
     msg = "TOO LITTLE";
   }
+  const bool perfect = !spill && err <= 3;
+  if (perfect) {
+    ++gStreak; ++gPerfects;
+    gBestStreak = max(gBestStreak, gStreak);
+    snprintf(gResultMessage, sizeof(gResultMessage), "PERFECT +$%d", tip);
+  } else {
+    strncpy(gResultMessage, msg, sizeof(gResultMessage)-1);
+  }
+  if (perfect && gStreak >= 2) {
+    char band[16];
+    snprintf(band, sizeof(band), "STREAK x%d", min(gStreak, 3));
+    gmBandText(band);
+  } else if (!perfect && gStreak > 0) {
+    gmBandText(nullptr);
+  }
+  if (!perfect) gStreak = 0;
+  gResultLevel = spill ? GM_MAX_LEVEL : lvl;
   gMoney += tip;
   gmDrawGlass(false, 0);
-  strncpy(gResultMessage,msg,sizeof(gResultMessage)-1);
-  gmCounterText(msg, 171, 2);
+  gmCounterText(gResultMessage, 196, 2);
   gmHud();
   gmSetGooseMood(mood);
-  if (tip >= 5) gameTone(BUZZER, 784, 80);
-  else if (tip > 0) gameTone(BUZZER, 659, 100);
+  if (perfect) gmPerfectCard(tip);
+  else if (spill) gmSpillCard();
+  else if (tip >= 3) gameTone(BUZZER, 880, 90);
+  else if (tip > 0) gameTone(BUZZER, 523, 70);
   else gameTone(BUZZER, 200, 250);
   gResultAt = millis();
   gmState = GM_RESULT;
+  gCoinCount = tip >= 5 ? 3 : tip >= 3 ? 2 : tip > 0 ? 1 : 0;
+  gCoinLanded = 0;
+  gCoinStart = gResultAt;
 }
 
 static void gmStart() {
-  gMoney = 0;
+  gMoney = 0; gJarShown = 0;
+  gStreak = gBestStreak = gPerfects = 0;
+  gClockFlash = 0;
+  gmBandText(nullptr);
   gRoundStart = millis();
   gSecs = GM_ROUND_MS/1000;
   gTilt = 0;
-  gmRestoreScene(160,64); // Keep the bar visible during the transition.
+  gmRestoreScene(GM_TEXT_Y,240-GM_TEXT_Y); // Keep the bar visible during the transition.
+  gmJarSlideIn();
   gmNewCustomer();
   gmHud();
   encDelta();
@@ -794,8 +1618,14 @@ static void gmStart() {
 static bool gmUpdateClock(unsigned long now) {
   const unsigned long elapsed = now - gRoundStart;
   if (elapsed >= GM_ROUND_MS) { gmOver(); return false; }
-  const int secs = (GM_ROUND_MS - elapsed + 999) / 1000;
-  if (secs != gSecs) { gSecs = secs; PourTimeClock::draw(tft,gSecs); }
+  const unsigned long left = GM_ROUND_MS - elapsed;
+  const int secs = (left + 999) / 1000;
+  const int flash = secs <= 10 && (left / 500) % 2;
+  if (secs != gSecs || flash != gClockFlash) {
+    if (secs != gSecs && secs <= 10) gameTone(BUZZER, 1200, 15); // Ticking.
+    gSecs = secs; gClockFlash = flash;
+    gmDrawClock();
+  }
   return true;
 }
 
@@ -803,9 +1633,10 @@ static bool gmUpdateClock(unsigned long now) {
 static bool gmPause() {
   const unsigned long started = millis();
   gameNoTone(BUZZER);
-  gmRestoreScene(160,64);
-  gmCounterText("PAUSED", 168, 2);
-  gmCounterText("A: CONTINUE   B: LEAVE", 194);
+  gmCoinsErase();
+  gmRestoreScene(GM_TEXT_Y,240-GM_TEXT_Y);
+  gmCounterText("PAUSED", 196, 2);
+  gmCounterText("A: CONTINUE   B: LEAVE", 220);
   confirmClick(); backClick();
   bool leave = false;
   while (true) {
@@ -820,12 +1651,12 @@ static bool gmPause() {
     return true;
   }
   const unsigned long paused = millis() - started;
-  gRoundStart += paused; gResultAt += paused;
+  gRoundStart += paused; gResultAt += paused; gCoinStart += paused;
   gGooseSince += paused; gGooseFrameAt += paused;
   gLastDialAt += paused; gWingAt = millis();
-  gmRestoreScene(160,64);
+  gmRestoreScene(GM_TEXT_Y,240-GM_TEXT_Y);
   gmHud();
-  if (gmState == GM_RESULT) gmCounterText(gResultMessage, 171, 2);
+  if (gmState == GM_RESULT) gmCounterText(gResultMessage, 196, 2);
   gmDrawGlass(false, 0);
   return false;
 }
@@ -870,6 +1701,9 @@ void runGame() {
     }
     if ((gmState == GM_PLAY || gmState == GM_RESULT) && !gmUpdateClock(now))
       continue;
+#ifdef REAL_P4
+    gmTurnTap();  // The tap follows the dial in every state.
+#endif
     if (gmState == GM_TITLE) {
       encDelta();
       if (click) gmStart();
@@ -886,6 +1720,9 @@ void runGame() {
       // No queued frames: only encoder movement in this frame adds liquid.
       const float dialFlow=d>0 ? min(float(d), 6.0f) : 0.0f;
       const float flow=max(dialFlow,buttonFlow);
+#ifndef REAL_P4
+      gmTurnTap(buttonFlow * 0.012f + d / 32.0f);  // No magnet: turn with the pour.
+#endif
       if (frameNo % 2 == 0) gmReadTilt();
       if (d > 0) { gLastDialAt = now; gDialStreamVisible = true; }
       if (d < 0 || now - gLastDialAt >= GM_STREAM_GAP_MS)
@@ -898,11 +1735,13 @@ void runGame() {
     } else if (gmState == GM_RESULT) {
       encDelta();
       gmStep(false, 0);
+      gmCoinsErase();
       gmAnimateGoose(now);
       gmDrawGlass(false, 0);
+      gmCoinsDraw(now);
       if (now - gResultAt >= 1200) {
-        gmNewCustomer();
         gmState = GM_PLAY;
+        gmNewCustomer(true);
       }
     } else if (gmState == GM_OVER) {
       encDelta();
@@ -960,6 +1799,53 @@ static void hmSave() {
   petStore.putUChar("fun", hmFun);
   petStore.putUChar("nrg", hmEnergy);
   petStore.end();
+}
+
+// The pet lives in real time, on every screen, not only while the home screen is open.
+// While the console is on: food -1 every 3 min, fun -1 every 4 min, energy -1 every 6 min.
+// A gap of more than 2 min means the console slept or was off: the pet slept too, so
+// energy comes back (+1 every 2 min) and food and fun drop slower (6 and 8 min).
+// time() keeps counting through deep sleep; after a full power loss it restarts from 0
+// and that gap is simply not counted.
+static void petTick() {
+  static uint32_t clock = 0;   // Seconds up to which the stats are already updated.
+  static bool started = false;
+  const uint32_t now = (uint32_t)time(nullptr);
+  if (!started) {
+    started = true;
+    // Own Preferences object: a game may hold the shared `prefs` open right now.
+    Preferences p;
+    p.begin("pet", true);
+    clock = p.getUInt("t", now);
+    hmFood = p.getUChar("food", 80);
+    hmFun = p.getUChar("fun", 80);
+    hmEnergy = p.getUChar("nrg", 80);
+    p.end();
+  }
+  if (now < clock) clock = now;  // The clock restarted after a power loss.
+  const uint32_t minutes = (now - clock) / 60;
+  if (!minutes) return;
+  const bool away = minutes > 2;
+  const uint32_t steps = minutes < 3 * 24 * 60 ? minutes : 3 * 24 * 60;  // At most three days count.
+  uint32_t minute = clock / 60;
+  for (uint32_t i = 0; i < steps; ++i) {
+    ++minute;
+    if (away) {
+      if (minute % 2 == 0) hmEnergy = min(100, hmEnergy + 1);
+      if (minute % 6 == 0) hmFood = max(0, hmFood - 1);
+      if (minute % 8 == 0) hmFun = max(0, hmFun - 1);
+    } else {
+      if (minute % 3 == 0) hmFood = max(0, hmFood - 1);
+      if (minute % 4 == 0) hmFun = max(0, hmFun - 1);
+      if (minute % 6 == 0) hmEnergy = max(0, hmEnergy - 1);
+    }
+  }
+  clock += minutes * 60;
+  hmSave();
+  Preferences p;
+  p.begin("pet", false);
+  p.putUInt("t", clock);
+  p.end();
 }
 
 // ---------- иконки 32x32 ----------
@@ -1055,9 +1941,10 @@ static void hmPattern(const char* const* pat, int rows, int cols, int x, int y, 
   }
 }
 
-// mode: 0 обычный, 1 радость (ест), 2 спит, 3 переживает; t: номер кадра
+// mode: 0 обычный, 1 радость (ест), 2 спит, 3 переживает, 4 сыт (мотает головой); t: номер кадра
 static void hmDrawWolf(int mode, int t) {
   int ox = 0, oy = 14;
+  if (mode == 4) ox = t < 12 ? ((int)(sinf(t * 1.2f) * 6) & ~1) : 0;
   if (mode == 1) oy -= (int)(fabsf(sinf(t * 0.45f)) * 12);
   else if (mode == 2) oy += (int)(sinf(t * 0.15f) * 2);
   else oy += (int)(sinf(t * 0.2f) * 2);
@@ -1099,6 +1986,11 @@ static void hmDrawWolf(int mode, int t) {
     hmCv->print("z");
   } else if (mode == 3) {                          // капелька пота
     hmPattern(HM_DROP, 5, 5, 128, 50, ILI9341_CYAN);
+  } else if (mode == 4) {                          // "FULL": не хочет есть
+    hmCv->setTextColor(tft.color565(255, 215, 90));
+    hmCv->setTextSize(2);
+    hmCv->setCursor(56, 4);
+    hmCv->print("FULL!");
   }
 
   tft.drawRGBBitmap(HM_WX, HM_WY, hmCv->getBuffer(), HM_CW, HM_CH);
@@ -1207,6 +2099,16 @@ static void hmStats() {
 
 // ---------- кормление ----------
 static void hmEat() {
+  // A full pet turns the bone away instead of eating forever.
+  if (hmFood >= 90) {
+    gameTone(BUZZER, 220, 160);
+    for (int t = 0; t <= 16; t++) {
+      hmDrawWolf(4, t);
+      delay(60);
+      if (gamesMenuRequested) break;
+    }
+    return;
+  }
   hmFood = min(100, hmFood + 25);
   hmFun = min(100, hmFun + 5);
   hmSave();
@@ -1252,6 +2154,7 @@ static void hmSleep() {
 
 #include "night_game.h"
 #include "snack_dash_game.h"
+#include "lift_game.h"
 #include "games_menu.h"
 
 void runHome() {
@@ -1279,7 +2182,7 @@ void runHome() {
   encDelta();
 
   unsigned long last = 0, lastMove = 0, lastAnim = 0, lastTick = millis();
-  int t = 0, tickN = 0;
+  int t = 0;
 
   while (true) {
     unsigned long now = millis();
@@ -1323,10 +2226,23 @@ void runHome() {
       } else if (hmSel == 3) {
         hmStats();
       } else {
-        const char* names[3] = {"Sensor test", "Reset pet", "Back"};
-        int r = hmPick("SETUP", names, 3);
-        if (r == 0) { runSensor(); }
-        else if (r == 1) { hmFood = 80; hmFun = 80; hmEnergy = 80; hmSave(); }
+        // The sensor test is for the developer: it appears only while UP is held
+        // as SETUP opens.
+#ifdef REAL_P4
+        const bool developer = Hardware::snapshot().held & Controls::Up;
+#else
+        const bool developer = digitalRead(DPAD_UP) == LOW;
+#endif
+        const char* names[3] = {"Reset pet", "Back", "Sensor test"};
+        int r = hmPick("SETUP", names, developer ? 3 : 2);
+        if (r == 2) { runSensor(); }
+        else if (r == 0) {
+          const char* sure[2] = {"No", "Yes, reset"};
+          if (hmPick("RESET PET?", sure, 2) == 1) {
+            hmFood = 80; hmFun = 80; hmEnergy = 80; hmSave();
+            gameTone(BUZZER, 330, 200);
+          }
+        }
       }
       hmMask = hmLowMask();
       if (!gamesMenuRequested) hmRedrawAll();
@@ -1338,14 +2254,9 @@ void runHome() {
       continue;
     }
 
-    // питомец медленно голодает и скучает
-    if (now - lastTick > 45000) {
+    // Stats change in petTick(); here only the "!" badges and the wolf's mood follow them.
+    if (now - lastTick > 1000) {
       lastTick = now;
-      tickN++;
-      hmFood = max(0, hmFood - 1);
-      if (tickN % 2 == 0) hmFun = max(0, hmFun - 1);
-      if (tickN % 3 == 0) hmEnergy = max(0, hmEnergy - 1);
-      hmSave();
       uint8_t m = hmLowMask();
       if (m != hmMask) {
         hmMask = m;

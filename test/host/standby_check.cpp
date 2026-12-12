@@ -26,6 +26,20 @@ static_assert([] {
   return !wake.update(A | B, 0) && wake.awake() && wake.update(0, 1);
 }());
 
+constexpr bool songAfter(const uint16_t* keys, int n) {
+  Standby::SongCode code;
+  bool fired = false;
+  for (int i = 0; i < n; ++i) fired = code.update(keys[i], 0);
+  return fired;
+}
+constexpr uint16_t songKeys[] = {A, A, A, B, B, B};
+constexpr uint16_t moreAs[] = {B, A, A, A, A, B, B, B};
+constexpr uint16_t twoAs[] = {A, A, B, B, B};
+constexpr uint16_t broken[] = {A, A, A, B, Down, B, B};
+constexpr uint16_t restarted[] = {A, A, A, B, A, A, A, B, B, B};
+static_assert(songAfter(songKeys, 6) && songAfter(moreAs, 8) && songAfter(restarted, 10));
+static_assert(!songAfter(songKeys, 5) && !songAfter(twoAs, 5) && !songAfter(broken, 7));
+
 int main(int argc, char** argv) {
   Standby::EyeMotion motion;
   assert(motion.update(A, 100) && motion.from == 0 && motion.to == A);

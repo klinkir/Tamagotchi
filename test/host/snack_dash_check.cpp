@@ -57,14 +57,14 @@ static void checkSpawn() {
   assert(reached == 3);
   int golden = 0;
   for (uint32_t s = 0; s < 15000; ++s) { r.spawn(s * 2654435761u); golden += r.golden; }
-  assert(golden > 1000 && golden < 1500);  // About one in 12.
-  puts("PASS: target never on the cube, avoids the last cell, ~1/12 golden");
+  assert(golden > 1600 && golden < 2150);  // About one in 8.
+  puts("PASS: target never on the cube, avoids the last cell, ~1/8 golden");
 }
 
-// Hits within 750 ms build a combo; every 10 combo hits raise the multiplier (max x4).
+// Hits within 1.5 s build a combo; every 8 combo hits raise the multiplier (max x4).
 static void checkCombo() {
-  assert(multiplierFor(0) == 1 && multiplierFor(10) == 1 && multiplierFor(11) == 2 &&
-         multiplierFor(21) == 3 && multiplierFor(31) == 4 && multiplierFor(90) == 4);
+  assert(multiplierFor(0) == 1 && multiplierFor(8) == 1 && multiplierFor(9) == 2 &&
+         multiplierFor(17) == 3 && multiplierFor(25) == 4 && multiplierFor(90) == 4);
   Round r;
   r.start(0);  // Cube on 4; bounce between 4 and 5.
   auto hitNext = [&]() {
@@ -75,22 +75,22 @@ static void checkCombo() {
   };
   hitNext();
   assert(r.score == 1 && r.combo == 1 && r.lastPoints == 1 && r.comboLeft() == 256);
-  r.advance(375);
+  r.advance(750);
   assert(r.comboLeft() == 128);
-  for (int i = 2; i <= 10; ++i) {
-    r.advance(i == 2 ? 375 : 750);
+  for (int i = 2; i <= 8; ++i) {
+    r.advance(i == 2 ? 750 : 1500);
     hitNext();
     assert(r.combo == i && r.score == i && !r.levelUp);
   }
   r.advance(100);
   hitNext();
-  assert(r.combo == 11 && r.levelUp && r.multiplier() == 2 && r.lastPoints == 2 && r.score == 12);
+  assert(r.combo == 9 && r.levelUp && r.multiplier() == 2 && r.lastPoints == 2 && r.score == 10);
   r.advance(100);
   r.target = uint8_t(r.cube == 4 ? 5 : 4);
   r.golden = true;
-  assert(r.hop(r.target - r.cube, 0) == Hit && r.lastPoints == goldenPoints * 2 && r.score == 18);
-  r.advance(751);
-  assert(r.combo == 0 && r.comboLeft() == 0 && r.bestCombo == 12 && r.hits == 12);
+  assert(r.hop(r.target - r.cube, 0) == Hit && r.lastPoints == goldenPoints * 2 && r.score == 16);
+  r.advance(1501);
+  assert(r.combo == 0 && r.comboLeft() == 0 && r.bestCombo == 10 && r.hits == 10);
   // The round lasts 60 s of play time and refuses hops afterwards.
   r.age = roundMs - 1;
   assert(!r.over() && r.secondsLeft() == 1 && r.msLeft() == 1);
@@ -114,23 +114,22 @@ static void checkPlay() {
   tick = [&]() {
     const auto age = fakeNow - from;
     pins[BTN3] = ((age >= 100 && age < 160) || (age >= 20100 && age < 20160)) ? LOW : HIGH;
-    pins[BTN1] = ((age >= 10000 && age < 10060) || (age >= 80000 && age < 80060)) ? LOW : HIGH;
+    pins[BTN1] = ((age >= 10000 && age < 10060) || (age >= 82000 && age < 82060)) ? LOW : HIGH;
     for (int k : {DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT}) pins[k] = HIGH;
     // One press every 100 ms, held 40 ms, during both stretches of play.
     if (age >= 300 && age < 72000 && age % 100 < 40) pins[keys[(age / 100) % 6]] = LOW;
     if (age == 30000) fakeNow += 5000;
-    // Play: ~1.45..10 s and ~21.45 s onward plus the uncounted block, so it ends near 73 s.
-    if (age == 71000) assert(tft.getPixel(160, 44) != SnackDashUI::panelFill);
-    if (age == 76000) { assert(tft.getPixel(160, 44) == SnackDashUI::panelFill); sawResult = true; }
+    // Play: ~1.45..10 s and ~21.45 s onward; the 5 s jump is clamped to one 100 ms frame,
+    // so the 60 s round ends near 78 s.
+    if (age == 76000) assert(tft.getPixel(160, 44) != SnackDashUI::panelFill);
+    if (age == 80000) { assert(tft.getPixel(160, 44) == SnackDashUI::panelFill); sawResult = true; }
     assert(age < 85000);
   };
-  const int funBefore = hmFun;
   assert(SnackDashUI::play(saves) == SnackDashUI::Quit);
   tick = {};
   assert(sawResult);
   const unsigned best = saves.getUInt("best", 0);
   assert(best > 20);
-  assert(hmFun == min(100, funBefore + int(best) / 4));
   saves.end();
   puts("PASS: ready, countdown, mashing hits, pause and MENU block stop the clock, result, B exits");
 }

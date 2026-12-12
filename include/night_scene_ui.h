@@ -80,23 +80,27 @@ static void tablePlate(GFXcanvas1& c,const Night::Visit& v){
  constexpr int x=224,y=51,w=48,h=25;
  panel(c,x,y,w,h);
  const auto action=v.phase==Night::Choose?Icon::Dial:v.phase==Night::Eating?Icon::Serve:
-                   (v.phase==Night::Clear&&v.plate)?Icon::Lift:Icon::Brush;
+                   (v.phase==Night::Clear&&v.plate)?Icon::Lift:
+                   v.canSetDown()?Icon::Serve:Icon::Brush;
  icon({c,x+8,y+4,17},action);
  c.drawCircle(x+35,y+12,5,0);
  if(v.phase==Night::Eating||v.phase==Night::Sweep)c.fillCircle(x+35,y+12,3,0);
  else {c.setTextSize(1);c.setTextColor(0,1);c.setCursor(x+33,y+9);c.print('A');}
 }
 
-static void cabinetDisplay(GFXcanvas1& c,const Night::Visit& v){
- const bool receipt=v.paid&&v.age<Night::paymentContactAge+500;
+// The pay box counter: the coins held, or the payment just made, flashing.
+static void cabinetDisplay(GFXcanvas1& c,const Night::Visit& v,int x=162,int y=108){
+ const float since=float(v.age)-Night::paymentContactAge;
+ const bool receipt=v.paid&&since<900;
  char digits[8];
  if(receipt&&v.correct&&v.served)snprintf(digits,sizeof(digits),"+%d",v.payment());
  else if(receipt)strcpy(digits,"-");
  else snprintf(digits,sizeof(digits),"%d",v.money);
- c.fillRect(237,128,34,14,0);
- c.drawRect(239,130,30,10,1);
- c.setTextColor(1,0);c.setTextSize(1);
- c.setCursor(254-int(strlen(digits))*3,132);c.print(digits);
+ c.fillRect(x,y,68,24,0);
+ if(receipt&&since>=0&&since<480&&(int(since)/120)%2)return;
+ c.setTextColor(1,0);c.setTextSize(2);
+ c.setCursor(x+34-int(strlen(digits))*6,y+5);c.print(digits);
+ c.setTextSize(1);
 }
 
 static void pausePlate(GFXcanvas1& c){

@@ -1,0 +1,507 @@
+{
+  "format": 1,
+  "screen": [
+    320,
+    240
+  ],
+  "runtime": {
+    "path": "runtime/night_special_sprites.tgr",
+    "container": "TGR1",
+    "offsets": "relative to payload starting at byte 12",
+    "bitmap": "1-bit MSB-first; white=1, opaque mask=1, padded row stride",
+    "audio": {
+      "format": "PCM16 mono WAV",
+      "sample_rate_hz": 16000
+    }
+  },
+  "sprites": {
+    "inspector.glare": {
+      "path": "png/inspector/glare.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 0,
+      "mask_offset": 5000
+    },
+    "inspector.talk": {
+      "path": "png/inspector/talk.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 10000,
+      "mask_offset": 15000
+    },
+    "inspector.caught": {
+      "path": "png/inspector/caught.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 20000,
+      "mask_offset": 25000
+    },
+    "inspector.sheepish": {
+      "path": "png/inspector/sheepish.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 30000,
+      "mask_offset": 35000
+    },
+    "courier.polite": {
+      "path": "png/courier/polite.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 40000,
+      "mask_offset": 45000
+    },
+    "courier.talk": {
+      "path": "png/courier/talk.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 50000,
+      "mask_offset": 55000
+    },
+    "courier.worried": {
+      "path": "png/courier/worried.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 60000,
+      "mask_offset": 65000
+    },
+    "courier.startled": {
+      "path": "png/courier/startled.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 70000,
+      "mask_offset": 75000
+    },
+    "mime.closed": {
+      "path": "png/mime/closed.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 80000,
+      "mask_offset": 85000
+    },
+    "mime.crack": {
+      "path": "png/mime/crack.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 90000,
+      "mask_offset": 95000
+    },
+    "mime.half": {
+      "path": "png/mime/half.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 100000,
+      "mask_offset": 105000
+    },
+    "mime.open": {
+      "path": "png/mime/open.png",
+      "width": 200,
+      "height": 200,
+      "stride": 25,
+      "bytes_per_plane": 5000,
+      "bits_offset": 110000,
+      "mask_offset": 115000
+    },
+    "inspector.back": {
+      "path": "png/inspector/back.png",
+      "width": 80,
+      "height": 126,
+      "stride": 10,
+      "bytes_per_plane": 1260,
+      "bits_offset": 120000,
+      "mask_offset": 121260,
+      "anchor": [
+        40,
+        125
+      ]
+    },
+    "courier.back": {
+      "path": "png/courier/back.png",
+      "width": 93,
+      "height": 126,
+      "stride": 12,
+      "bytes_per_plane": 1512,
+      "bits_offset": 122520,
+      "mask_offset": 124032,
+      "anchor": [
+        46,
+        125
+      ]
+    },
+    "mime.back": {
+      "path": "png/mime/back.png",
+      "width": 46,
+      "height": 126,
+      "stride": 6,
+      "bytes_per_plane": 756,
+      "bits_offset": 125544,
+      "mask_offset": 126300,
+      "anchor": [
+        23,
+        125
+      ]
+    },
+    "inspector.card_triangle": {
+      "path": "png/inspector/card_triangle.png",
+      "width": 80,
+      "height": 72,
+      "stride": 10,
+      "bytes_per_plane": 720,
+      "bits_offset": 127056,
+      "mask_offset": 127776,
+      "anchor": [
+        72,
+        67
+      ]
+    },
+    "inspector.card_edge": {
+      "path": "png/inspector/card_edge.png",
+      "width": 80,
+      "height": 72,
+      "stride": 10,
+      "bytes_per_plane": 720,
+      "bits_offset": 128496,
+      "mask_offset": 129216,
+      "anchor": [
+        72,
+        67
+      ]
+    },
+    "inspector.card_menu": {
+      "path": "png/inspector/card_menu.png",
+      "width": 80,
+      "height": 72,
+      "stride": 10,
+      "bytes_per_plane": 720,
+      "bits_offset": 129936,
+      "mask_offset": 130656,
+      "anchor": [
+        72,
+        67
+      ]
+    },
+    "inspector.card_square": {
+      "path": "png/inspector/card_square.png",
+      "width": 80,
+      "height": 72,
+      "stride": 10,
+      "bytes_per_plane": 720,
+      "bits_offset": 131376,
+      "mask_offset": 132096,
+      "anchor": [
+        72,
+        67
+      ]
+    },
+    "courier.box_held": {
+      "path": "png/courier/box_held.png",
+      "width": 64,
+      "height": 64,
+      "stride": 8,
+      "bytes_per_plane": 512,
+      "bits_offset": 132816,
+      "mask_offset": 133328,
+      "anchor": [
+        32,
+        59
+      ]
+    },
+    "courier.box_twitch": {
+      "path": "png/courier/box_twitch.png",
+      "width": 64,
+      "height": 64,
+      "stride": 8,
+      "bytes_per_plane": 512,
+      "bits_offset": 133840,
+      "mask_offset": 134352,
+      "anchor": [
+        32,
+        59
+      ]
+    },
+    "courier.box_finger": {
+      "path": "png/courier/box_finger.png",
+      "width": 64,
+      "height": 64,
+      "stride": 8,
+      "bytes_per_plane": 512,
+      "bits_offset": 134864,
+      "mask_offset": 135376,
+      "anchor": [
+        32,
+        59
+      ]
+    },
+    "courier.box_step_l": {
+      "path": "png/courier/box_step_l.png",
+      "width": 64,
+      "height": 64,
+      "stride": 8,
+      "bytes_per_plane": 512,
+      "bits_offset": 135888,
+      "mask_offset": 136400,
+      "anchor": [
+        32,
+        59
+      ]
+    },
+    "courier.box_step_r": {
+      "path": "png/courier/box_step_r.png",
+      "width": 64,
+      "height": 64,
+      "stride": 8,
+      "bytes_per_plane": 512,
+      "bits_offset": 136912,
+      "mask_offset": 137424,
+      "anchor": [
+        32,
+        59
+      ]
+    },
+    "courier.eye_open": {
+      "path": "png/courier/eye_open.png",
+      "width": 28,
+      "height": 20,
+      "stride": 4,
+      "bytes_per_plane": 80,
+      "bits_offset": 137936,
+      "mask_offset": 138016,
+      "anchor": [
+        14,
+        10
+      ]
+    },
+    "courier.eye_blink": {
+      "path": "png/courier/eye_blink.png",
+      "width": 28,
+      "height": 20,
+      "stride": 4,
+      "bytes_per_plane": 80,
+      "bits_offset": 138096,
+      "mask_offset": 138176,
+      "anchor": [
+        14,
+        10
+      ]
+    }
+  },
+  "sound_effects": {
+    "paper_flip": "audio/paper_flip.wav",
+    "parcel_rustle": "audio/parcel_rustle.wav",
+    "parcel_scurry": "audio/parcel_scurry.wav",
+    "mime_cloth": "audio/mime_cloth.wav"
+  },
+  "special_guests": {
+    "inspector": {
+      "display_name": "Фальшивый проверяющий",
+      "portrait_frames": [
+        "inspector.glare",
+        "inspector.talk",
+        "inspector.caught",
+        "inspector.sheepish"
+      ],
+      "back": "inspector.back",
+      "voices": {
+        "greeting": "audio/inspector_greeting.wav",
+        "mutter": "audio/inspector_mutter.wav",
+        "refusal": "audio/inspector_refusal.wav"
+      },
+      "placement": {
+        "x": -35,
+        "eyes": 86,
+        "mouth": 117,
+        "rise": 0
+      },
+      "props": [
+        "inspector.card_triangle",
+        "inspector.card_edge",
+        "inspector.card_menu",
+        "inspector.card_square"
+      ],
+      "prop_anchor_on_portrait": [
+        152,
+        181
+      ],
+      "window_reveal": [
+        {
+          "at_ms": 0,
+          "portrait": "inspector.talk"
+        },
+        {
+          "at_ms": 260,
+          "portrait": "inspector.glare",
+          "prop": "alternate:card_triangle|card_square"
+        },
+        {
+          "at_ms": 1510,
+          "prop": "inspector.card_edge",
+          "sfx": "paper_flip"
+        },
+        {
+          "at_ms": 1600,
+          "portrait": "inspector.caught",
+          "prop": "inspector.card_menu"
+        },
+        {
+          "at_ms": 2110,
+          "portrait": "inspector.sheepish",
+          "prop": "inspector.card_menu"
+        }
+      ]
+    },
+    "courier": {
+      "display_name": "Курьер с живой коробкой",
+      "portrait_frames": [
+        "courier.polite",
+        "courier.talk",
+        "courier.worried",
+        "courier.startled"
+      ],
+      "back": "courier.back",
+      "voices": {
+        "greeting": "audio/courier_greeting.wav",
+        "mutter": "audio/courier_mutter.wav",
+        "refusal": "audio/courier_refusal.wav"
+      },
+      "placement": {
+        "x": -29,
+        "eyes": 96,
+        "mouth": 115,
+        "rise": 1
+      },
+      "props": [
+        "courier.box_held",
+        "courier.box_twitch",
+        "courier.box_finger",
+        "courier.box_step_l",
+        "courier.box_step_r",
+        "courier.eye_open",
+        "courier.eye_blink"
+      ],
+      "prop_anchor_on_portrait": [
+        133,
+        190
+      ],
+      "window_reveal": [
+        {
+          "at_ms": 0,
+          "portrait": "courier.polite",
+          "prop": "courier.box_held"
+        },
+        {
+          "at_ms": 260,
+          "portrait": "courier.talk",
+          "prop": "courier.box_held"
+        },
+        {
+          "at_ms": 730,
+          "portrait": "courier.worried",
+          "prop": "courier.box_twitch",
+          "sfx": "parcel_rustle"
+        },
+        {
+          "at_ms": 855,
+          "portrait": "courier.worried",
+          "prop": "courier.box_held"
+        },
+        {
+          "at_ms": 970,
+          "portrait": "courier.worried",
+          "prop": "courier.box_twitch"
+        },
+        {
+          "at_ms": 1100,
+          "portrait": "courier.startled",
+          "prop": "courier.box_finger"
+        },
+        {
+          "at_ms": 1580,
+          "portrait": "courier.worried",
+          "prop": "courier.box_held"
+        }
+      ],
+      "admitted_effect": {
+        "trigger": "first table scene after entry",
+        "walk_frames": [
+          "courier.box_step_l",
+          "courier.box_step_r"
+        ],
+        "walk_frame_ms": 110,
+        "walk_duration_ms": 660,
+        "direction": "left",
+        "sfx": "parcel_scurry",
+        "eye_open": "courier.eye_open",
+        "eye_closed": "courier.eye_blink",
+        "eye_delay_ms": 220,
+        "blink_ms": 95
+      }
+    },
+    "mime": {
+      "display_name": "Мим",
+      "portrait_frames": [
+        "mime.closed",
+        "mime.crack",
+        "mime.half",
+        "mime.open"
+      ],
+      "back": "mime.back",
+      "voices": null,
+      "placement": {
+        "x": -16,
+        "eyes": 86,
+        "mouth": 120,
+        "rise": 0
+      },
+      "shutter_mapping": [
+        [
+          0,
+          0,
+          "mime.closed"
+        ],
+        [
+          1,
+          32,
+          "mime.crack"
+        ],
+        [
+          33,
+          66,
+          "mime.half"
+        ],
+        [
+          67,
+          100,
+          "mime.open"
+        ]
+      ],
+      "reopen_gag": {
+        "after_partial_close": true,
+        "once": true,
+        "scale": 1.12,
+        "transition_ms": 240,
+        "sfx": "mime_cloth"
+      }
+    }
+  }
+}

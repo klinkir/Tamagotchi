@@ -1,7 +1,52 @@
 #pragma once
 #ifdef REAL_P4
 #include "standby_screen.h"
+#include "standby_song.h"
+#include "standby_song_audio.h"
 #include "reward_room.h"
+#include "wall_clock.h"
+
+// ---------------------------------------------------------------- clock
+// The wall clock is time() plus a stored offset, so setting it never moves time() itself
+// (the pet's needs count on time() as a steady clock). time() keeps running through sleep
+// and power-off (deep sleep); after a full power loss it starts again from 0, and the
+// clock then carries on from the last moment it saved.
+namespace Clock {
+static int64_t offset=0;
+static int32_t since=-1;          // Day the clock was first set: day 1 of "days together".
+static uint32_t savedAt=0;
+inline uint32_t base(){return uint32_t(time(nullptr));}
+inline int64_t now(){return int64_t(base())+offset;}
+inline WallClock::DateTime local(){return WallClock::fromEpoch(now());}
+inline unsigned daysTogether(){return since<0?0:WallClock::daysTogether(since,WallClock::dayOf(now()));}
+static void save(){
+ Preferences p;if(!p.begin("clock",false))return;
+ savedAt=base();
+ p.putLong64("off",offset);p.putUInt("base",savedAt);p.putLong64("wall",now());p.putInt("since",since);
+ p.end();
+}
+static void load(){
+ const uint32_t t=base();
+ savedAt=t;
+ offset=WallClock::toEpoch({2026,1,1,12,0})-t;   // Never set: start somewhere sensible.
+ Preferences p;if(!p.begin("clock",true))return;
+ if(p.isKey("off")){
+   const uint32_t at=p.getUInt("base",0);
+   offset=t>=at?p.getLong64("off",offset):p.getLong64("wall",0)-t;
+ }
+ since=p.getInt("since",-1);
+ p.end();
+}
+static void setTo(const WallClock::DateTime& t){
+ offset=WallClock::toEpoch(t)-int64_t(base());
+ // Day 1 is the first day the clock was set; a date set earlier than that moves it back.
+ const int32_t today=WallClock::dayOf(now());
+ if(since<0||since>today)since=today;
+ save();
+}
+// Every 10 minutes, so a power loss costs at most that much.
+static void tick(){if(base()-savedAt>=600)save();}
+}  // namespace Clock
 
 struct SavedState {
  uint32_t magic=0x32504754,version=1;
@@ -19,9 +64,12 @@ static bool validSaved(const SavedState& s){
  &&s.target>=0&&s.target<=160&&isfinite(s.level)&&s.level>=0&&s.level<=160&&isfinite(s.foam)&&s.foam>=0&&s.foam<=160
  &&s.cat.phase>=0&&s.cat.phase<=2&&s.cat.kind>=0&&s.cat.kind<3&&s.cat.gap>=0&&s.cat.gap<=240
  &&isfinite(s.cat.y)&&isfinite(s.cat.speed)&&isfinite(s.cat.pipeX)
+ &&s.cat.kind2>=0&&s.cat.kind2<3&&s.cat.gap2>=0&&s.cat.gap2<=240&&isfinite(s.cat.pipeX2)
+ &&s.cat.half>=20&&s.cat.half<=60&&s.cat.half2>=20&&s.cat.half2<=60
  &&s.checksum==Resources::crc((const uint8_t*)&s,offsetof(SavedState,checksum));
 }
 static void loadCheckpoint(){
+ Clock::load();
  Preferences p;if(!p.begin("system",false))return;
  systemVolume=constrain(p.getUChar("volume",60),0,100);systemMuted=p.getBool("mute",false);
  if(p.getBytesLength("resume")==sizeof(saved)&&p.getBytes("resume",&saved,sizeof(saved))==sizeof(saved)&&validSaved(saved)){resumeMode=saved.game;catoCheckpoint=saved.cat;}
@@ -29,7 +77,7 @@ static void loadCheckpoint(){
  p.remove("resume");p.end();
 }
 static bool saveCheckpoint(){
- hmSave();SavedState s={};const uint32_t now=gameMillis();
+ hmSave();Clock::save();SavedState s={};const uint32_t now=gameMillis();
  s.game=activeGame;s.pourState=gmState;s.target=gTarget;s.money=gMoney;s.best=gBest;s.seconds=gSecs;s.mood=gGooseMood;
  s.roundAge=now-gRoundStart;s.resultAge=now-gResultAt;s.overAge=now-gOverAt;s.gooseAge=now-gGooseSince;
  s.level=wLevel;s.foam=gFoamHeight;s.tilt=gTilt;s.spilled=gSpillOccurred;s.cat=catoCheckpoint;
@@ -41,14 +89,15 @@ static bool saveCheckpoint(){
 static void restorePour(){
  if(resumeMode!=1)return;resumeMode=0;
  if(saved.pourState==GM_TITLE)return;
- gmStart();const uint32_t now=gameMillis();
+ gmInstant=true;gmStart();const uint32_t now=gameMillis();
  gTarget=saved.target;gMoney=saved.money;gBest=max(gBest,int(saved.best));gSecs=saved.seconds;
  gRoundStart=now-saved.roundAge;gResultAt=now-saved.resultAge;gOverAt=now-saved.overAge;
  wLevel=saved.level;gFoamHeight=saved.foam;gTilt=saved.tilt;gSpillOccurred=saved.spilled;
  memcpy(wh,saved.heights,sizeof(wh));memcpy(wv,saved.velocity,sizeof(wv));memcpy(drops,saved.drop,sizeof(drops));memcpy(bubs,saved.bubbles,sizeof(bubs));memcpy(foams,saved.foamParticles,sizeof(foams));memcpy(gResultMessage,saved.result,sizeof(gResultMessage));gResultMessage[23]=0;
  gmState=GmState(saved.pourState);gmHud();gmDrawGlass(false,0);gmSetGooseMood(GooseMood(saved.mood));gGooseSince=now-saved.gooseAge;
- if(gmState==GM_RESULT)gmCounterText(gResultMessage,171,2);
+ if(gmState==GM_RESULT)gmCounterText(gResultMessage,196,2);
  if(gmState==GM_OVER){gmOver();gOverAt=now-saved.overAge;}
+ gmInstant=false;
  gameNoTone(BUZZER);
 }
 static void waitReleased(){while(Hardware::rawKeys())delay(2);delay(15);Hardware::clear();}
@@ -259,7 +308,70 @@ static RoomExit visitRewards(){
  return exit;
 }
 
+// Easter egg on the unlocked lock screen (A A A, B B B): the clock dissolves, the pet
+// steps to the right and the song plays, its words typed out on the left in time with
+// the voice; during the closing music the pet walks back as the clip fades out. Any key ends
+// it early. Returns true if that key was POWER, so the lock screen handles it.
+static bool runSongEgg(const Standby::DisplayData& data,const Standby::Wake& wake){
+ using namespace StandbySong;
+ GameCanvas16 pet(320,240),frame(320,240);
+ GameCanvas1 info(320,240);
+ if(!pet.getBuffer()||!frame.getBuffer()||!info.getBuffer())return false;
+ static const Layout layout;
+ Standby::drawPet(pet,wake);
+ info.fillScreen(0);
+ Standby::drawInfo(info,data);
+ isolatePet(pet.getBuffer(),info);  // rays and ground dissolve with the clock
+ const Placement place(pet.getBuffer(),layout);
+ Hardware::clear();
+ // The pet walks back during the clip's last moveMs, so it is home as the music ends.
+ const uint32_t started=millis(),songEnd=audioDelayMs+songMs-moveMs;
+ uint32_t leaveAt=songEnd;  // when the pet starts walking back
+ bool power=false,playing=false;
+ int shownAside=-1;uint32_t shownAt=0;
+ while(true){
+   const uint32_t t=millis()-started;
+   bool key=Hardware::menuDelta(false)!=0;
+   if(Hardware::take(Controls::Power)){power=true;break;}
+   for(const auto k:{Controls::A,Controls::B,Controls::Up,Controls::Down,Controls::Left,Controls::Right,Controls::Menu})
+     key|=Hardware::take(k);
+   if(key&&t<leaveAt)leaveAt=max(t,moveMs);
+   if(t>=leaveAt+moveMs)break;
+   const int aside=t<leaveAt?UiMotion::ease(t,moveMs):UiMotion::full-UiMotion::ease(t-leaveAt,moveMs);
+#ifdef REAL_P4
+   // The clip fades itself in and out; cut short by a key, it fades while the pet walks back.
+   if(!playing&&t>=audioDelayMs&&t<leaveAt){
+     Speaker::playPCM(StandbySongAudio::pcm,StandbySongAudio::count);
+     playing=true;
+   }
+   if(playing&&leaveAt<songEnd&&t>=leaveAt)
+     Speaker::volume=systemVolume*(moveMs-min(moveMs,t-leaveAt))/moveMs;
+#endif
+   const bool singing=t>=moveMs&&t<leaveAt,texted=t>=moveMs;
+   const uint32_t textT=texted?min(t,leaveAt)-audioDelayMs:0;  // ms into the clip, frozen on the way back
+   // Effects move all the time while singing: about 30 fps then, every motion step otherwise.
+   if(aside!=shownAside||(singing&&t-shownAt>=33)){
+     drawFrame(frame,pet.getBuffer(),place,info,aside,texted?&layout:nullptr,textT,singing);
+     tft.drawRGBBitmap(0,0,frame.getBuffer(),320,240);
+     shownAside=aside;shownAt=t;
+   }
+   delay(aside>0&&aside<UiMotion::full?UiMotion::frameMs:4);
+ }
+ gameNoTone(BUZZER);
+ applyVolume();
+ Standby::drawScreen(frame,wake,data);
+ tft.drawRGBBitmap(0,0,frame.getBuffer(),320,240);
+ Hardware::clear();
+ return power;
+}
+
 // The lock screen. returnAfter=false (boot): unlocking opens the games menu.
+// Lock screen data from the clock. The battery has no gauge yet, so it stays a placeholder.
+static Standby::DisplayData clockData(unsigned battery){
+ const auto t=Clock::local();
+ return {t.hour,t.minute,t.day,t.month,unsigned(t.year),Clock::daysTogether(),battery};
+}
+
 // returnAfter=true (woken from sleep somewhere): unlocking returns to that place.
 static void runStandby(bool returnAfter){
  if(!tft.ready)return;
@@ -267,7 +379,10 @@ static void runStandby(bool returnAfter){
  Hardware::clear();
  Standby::Wake wake;
  Standby::EyeMotion motion;
- const auto displayData=Standby::DisplayData::randomExample();
+ Standby::SongCode song;
+ bool songPending=false,powerQueued=false;
+ const unsigned battery=Standby::DisplayData::randomExample().battery;
+ auto displayData=clockData(battery);
  bool openGames=false;
  showStandby(displayData);
  uint32_t drawnAt=millis(), idleSince=drawnAt, inputAt=drawnAt;
@@ -282,7 +397,9 @@ static void runStandby(bool returnAfter){
      if(fromRoom==RoomExit::Games)return;
      drawnAt=idleSince=inputAt=millis();
    }
-   const bool power=(visited&&fromRoom==RoomExit::Power)||Hardware::take(Controls::Power);
+   if(left)song={};
+   const bool power=(visited&&fromRoom==RoomExit::Power)||powerQueued||Hardware::take(Controls::Power);
+   powerQueued=false;
    const bool idle=millis()-inputAt>=standbyIdleMs;
    if(power||idle){
      const PowerPress press=power?powerGesture():PowerPress::Short;
@@ -292,7 +409,10 @@ static void runStandby(bool returnAfter){
      // Back from sleep (or a failed power-off): the lock screen starts over, eyes closed.
      wake={};
      motion={};
+     song={};
+     songPending=false;
      openGames=false;
+     displayData=clockData(battery);
      Standby::drawScreen(tft,wake,displayData);
      drawnAt=idleSince=inputAt=millis();
      Hardware::clear();
@@ -307,6 +427,7 @@ static void runStandby(bool returnAfter){
    const int steps=wake.awake()?Hardware::menuDelta(false):0;
    if(!wake.awake())Hardware::dialDelta();
    openGames|=wake.update(pressed,steps);
+   songPending|=song.update(pressed,steps);
    if(steps)inputAt=millis();
    const uint32_t now=millis();
    // Finish the outgoing pose even when the next button is already queued.
@@ -323,6 +444,23 @@ static void runStandby(bool returnAfter){
      Standby::sleepLetters(tft,UiMotion::full-depth);
      drawnAt=now;
    }
+   if(songPending&&wake.awake()&&!motion.active&&!openGames){
+     songPending=false;
+     powerQueued=runSongEgg(displayData,wake);
+     drawnAt=idleSince=inputAt=millis();
+     continue;
+   }
+   // A new minute: the whole screen is rebuilt off-screen and sent in one go.
+   if(!motion.active&&!songPending){
+     const auto fresh=clockData(battery);
+     if(fresh.minute!=displayData.minute||fresh.day!=displayData.day||fresh.daysTogether!=displayData.daysTogether){
+       displayData=fresh;
+       GameCanvas16 scene(320,240);
+       if(scene.getBuffer()){Standby::drawScreen(scene,wake,displayData);tft.drawRGBBitmap(0,0,scene.getBuffer(),320,240);}
+       else Standby::drawScreen(tft,wake,displayData);
+       Clock::tick();
+     }
+   }
    if(openGames&&!motion.active){
      Hardware::clear();
      if(!returnAfter)gamesMenuRequested=true;
@@ -337,74 +475,204 @@ namespace PauseMenu {
 constexpr uint16_t rgb(uint8_t r,uint8_t g,uint8_t b){return uint16_t(((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3));}
 constexpr uint16_t panel=rgb(32,35,41),line=rgb(84,88,98),text=rgb(214,210,200),
   dim=rgb(112,116,124),select=rgb(58,63,74),accent=rgb(214,182,106);
-enum Item{Continue,Volume,Sound,Sleep,PowerOff,Quit,itemCount};
-constexpr int panelX=60,panelW=200,rowH=24,titleH=38,slideMs=200;
+enum Item{Continue,Volume,Sound,Sleep,Settings,Quit,itemCount};
+// A full-height strip on the right edge, 45% of the screen wide; it slides in from the right.
+constexpr int panelW=144,panelX=320-panelW,titleH=38,rowH=32,slideMs=200;
 inline int rows(bool inGame){return inGame?itemCount:itemCount-1;}
-inline int panelH(bool inGame){return titleH+rows(inGame)*rowH+10;}
 
 // About 37% brightness: the game stays visible but clearly frozen behind the menu.
 inline void darken(const uint16_t* src,uint16_t* dst){
  for(int i=0;i<320*240;++i){const uint16_t c=src[i];dst[i]=((c>>2)&0x39E7)+((c>>3)&0x18E3);}
 }
 
+// x = the strip's left edge (320 = fully hidden, panelX = fully open).
 template<typename D>
-void draw(D& d,bool inGame,int selected,int y){
- const int h=panelH(inGame);
- d.fillRoundRect(panelX,y,panelW,h,8,panel);
- d.drawRoundRect(panelX,y,panelW,h,8,line);
+void draw(D& d,bool inGame,int selected,int x){
+ d.fillRect(x,0,panelW,240,panel);
+ d.drawFastVLine(x,0,240,line);
  d.setTextWrap(false);
  d.setTextSize(2);d.setTextColor(text);
  const char* title=inGame?"PAUSED":"MENU";
- d.setCursor(panelX+(panelW-int(strlen(title))*12)/2,y+12);d.print(title);
- d.drawFastHLine(panelX+70,y+32,60,accent);
- static const char* const labels[]={"CONTINUE","VOLUME","SOUND","SLEEP","POWER OFF","QUIT GAME"};
+ d.setCursor(x+(panelW-int(strlen(title))*12)/2,10);d.print(title);
+ d.drawFastHLine(x+18,30,panelW-36,accent);
+ static const char* const labels[]={"CONTINUE","VOLUME","SOUND","SLEEP","SETTINGS","QUIT GAME"};
  for(int i=0;i<rows(inGame);++i){
-   const int ry=y+titleH+i*rowH;
+   const int ry=titleH+i*rowH;
    const bool on=i==selected;
-   if(on){d.fillRoundRect(panelX+8,ry,panelW-16,rowH-2,4,select);d.fillRect(panelX+8,ry+4,3,rowH-10,accent);}
-   d.setTextColor(on?text:dim);
-   d.setCursor(panelX+18,ry+4);
+   if(on){d.fillRect(x+4,ry,panelW-8,rowH-2,select);d.fillRect(x+4,ry+3,3,rowH-8,accent);}
+   d.setTextSize(2);d.setTextColor(on?text:dim);
+   d.setCursor(x+12,ry+3);
    d.print(i==Continue&&!inGame?"BACK":labels[i]);
    if(i==Volume){
      const int level=systemMuted?0:systemVolume/10;
-     for(int s=0;s<10;++s)
-       d.fillRect(panelX+108+s*8,ry+6+(9-s)/2,6,12-(9-s)/2,s<level?(on?accent:text):line);
+     for(int s=0;s<10;++s)d.fillRect(x+12+s*12,ry+22,10,5,s<level?(on?accent:text):line);
    }else if(i==Sound){
-     const char* state=systemMuted?"OFF":"ON";
-     d.setCursor(panelX+panelW-18-int(strlen(state))*12,ry+4);d.print(state);
+     d.setTextSize(1);d.setTextColor(on?accent:dim);
+     d.setCursor(x+12,ry+21);d.print(systemMuted?"OFF":"ON");
    }
  }
- d.setTextSize(1);d.setTextColor(dim);
- const char* hint="A: OK   B: BACK   < >: VOLUME";
- d.setCursor((320-int(strlen(hint))*6)/2,y+h+8);d.print(hint);
+}
+
+// ---- settings page, drawn in the same strip
+enum SetRow{SetDate,SetTime,SetBack,setRows};
+struct SettingsView{
+ int selected=SetDate;
+ int editing=-1;                 // -1, SetDate or SetTime.
+ int field=0;                    // Day/month/year or hour/minute while editing.
+ WallClock::DateTime shown{};    // The live clock, or the value being edited.
+ unsigned days=0;
+ int32_t since=-1;
+};
+// Editable fields as (first character, length) in "DD.MM.YYYY" and "HH:MM".
+constexpr int dateFields[3][2]={{0,2},{3,2},{6,4}},timeFields[2][2]={{0,2},{3,2}};
+inline int fieldCount(int row){return row==SetDate?3:2;}
+
+template<typename D>
+void fieldText(D& d,int x,int y,const char* s,int row,int field,bool on,bool editing){
+ const int (*f)[2]=row==SetDate?dateFields:timeFields;
+ for(int i=0;s[i];++i){
+   const bool inField=editing&&i>=f[field][0]&&i<f[field][0]+f[field][1];
+   d.setTextColor(inField?accent:on?text:dim);
+   d.setCursor(x+i*12,y);d.print(s[i]);
+ }
+ if(editing)d.fillRect(x+f[field][0]*12,y+17,f[field][1]*12-2,2,accent);
+}
+
+template<typename D>
+void drawSettings(D& d,const SettingsView& v,int x){
+ d.fillRect(x,0,panelW,240,panel);
+ d.drawFastVLine(x,0,240,line);
+ d.setTextWrap(false);
+ d.setTextSize(2);d.setTextColor(text);
+ d.setCursor(x+(panelW-8*12)/2,10);d.print("SETTINGS");
+ d.drawFastHLine(x+18,30,panelW-36,accent);
+ static const char* const labels[]={"DATE","TIME"};
+ char buf[24];
+ for(int i=0;i<setRows;++i){
+   const int ry=i==SetBack?128:40+i*44,h=i==SetBack?26:42;
+   const bool on=i==v.selected;
+   if(on){d.fillRect(x+4,ry,panelW-8,h,select);d.fillRect(x+4,ry+3,3,h-6,accent);}
+   if(i==SetBack){d.setTextSize(2);d.setTextColor(on?text:dim);d.setCursor(x+12,ry+5);d.print("BACK");continue;}
+   d.setTextSize(1);d.setTextColor(dim);d.setCursor(x+12,ry+5);d.print(labels[i]);
+   if(i==SetDate)snprintf(buf,sizeof(buf),"%02u.%02u.%04d",v.shown.day,v.shown.month,v.shown.year);
+   else snprintf(buf,sizeof(buf),"%02u:%02u",v.shown.hour,v.shown.minute);
+   d.setTextSize(2);
+   fieldText(d,x+12,ry+18,buf,i,v.field,on,v.editing==i);
+ }
+ d.drawFastHLine(x+12,162,panelW-24,line);
+ d.setTextSize(1);
+ if(v.editing>=0){
+   static const char* const hint[]={"UP/DOWN: CHANGE","< >: NEXT FIELD","A: SAVE","B: CANCEL"};
+   for(int i=0;i<4;++i){d.setTextColor(dim);d.setCursor(x+12,172+i*14);d.print(hint[i]);}
+   return;
+ }
+ d.setTextColor(dim);d.setCursor(x+12,170);d.print("DAYS TOGETHER");
+ snprintf(buf,sizeof(buf),"%u",v.days);
+ d.setTextSize(3);d.setTextColor(accent);d.setCursor(x+12,184);d.print(buf);
+ d.setTextSize(1);d.setTextColor(dim);d.setCursor(x+12,214);
+ if(v.since<0)d.print("SET THE DATE");
+ else{int y;unsigned m,dd;WallClock::civilFromDays(v.since,y,m,dd);snprintf(buf,sizeof(buf),"SINCE %02u.%02u.%04d",dd,m,y);d.print(buf);}
+}
+
+// One step of an edited field; the day is kept inside the month.
+inline void stepField(WallClock::DateTime& t,int row,int field,int delta){
+ auto wrap=[](int v,int lo,int hi){const int n=hi-lo+1;return lo+((v-lo)%n+n)%n;};
+ if(row==SetDate){
+   if(field==0)t.day=wrap(int(t.day)+delta,1,WallClock::daysInMonth(t.year,t.month));
+   else if(field==1)t.month=wrap(int(t.month)+delta,1,12);
+   else t.year=wrap(t.year+delta,2024,2099);
+   const unsigned last=WallClock::daysInMonth(t.year,t.month);
+   if(t.day>last)t.day=last;
+ }else{
+   if(field==0)t.hour=wrap(int(t.hour)+delta,0,23);
+   else t.minute=wrap(int(t.minute)+delta,0,59);
+ }
 }
 }  // namespace PauseMenu
 
 enum class SysAction{Menu,Close,Sleep,PowerOff,Quit};
 
+// The settings page inside the open strip. Returns Menu to go back to the list, or
+// Sleep/PowerOff when POWER (or a long idle) ends the menu.
+static SysAction settingsPage(GameCanvas16& view,const uint16_t* shade,uint32_t& inputAt){
+ using namespace PauseMenu;
+ SettingsView v;
+ bool repaint=true;
+ Hardware::clear();
+ while(true){
+   const uint32_t now=millis();
+   if(v.editing<0){
+     const auto live=Clock::local();
+     if(live.minute!=v.shown.minute||live.day!=v.shown.day||repaint){v.shown=live;v.days=Clock::daysTogether();v.since=Clock::since;repaint=true;}
+   }
+   if(Hardware::take(Controls::Power)){
+     const PowerPress press=powerGesture();
+     if(press==PowerPress::Short)return SysAction::Sleep;
+     if(press==PowerPress::Long)return SysAction::PowerOff;
+     repaint=true;inputAt=now;
+   }
+   if(Hardware::take(Controls::Menu))return SysAction::Close;
+   int move=Hardware::menuDelta(false);
+   if(Hardware::take(Controls::Up))--move;
+   if(Hardware::take(Controls::Down))++move;
+   int side=0;
+   if(Hardware::take(Controls::Left))--side;
+   if(Hardware::take(Controls::Right))++side;
+   const bool a=Hardware::take(Controls::A),b=Hardware::take(Controls::B);
+   if(move||side||a||b){inputAt=now;repaint=true;}
+   if(v.editing>=0){
+     // Up raises the value, like a spinner.
+     if(move){stepField(v.shown,v.editing,v.field,-move);gameTone(BUZZER,660,12);}
+     if(side){v.field=(v.field+side+fieldCount(v.editing))%fieldCount(v.editing);gameTone(BUZZER,660,12);}
+     if(b){v.editing=-1;v.field=0;gameTone(BUZZER,440,30);}
+     else if(a){
+       Clock::setTo(v.shown);
+       v.editing=-1;v.field=0;v.days=Clock::daysTogether();v.since=Clock::since;
+       gameTone(BUZZER,1320,60);
+     }
+   }else{
+     if(b)return SysAction::Menu;
+     if(move){v.selected=((v.selected+move)%setRows+setRows)%setRows;gameTone(BUZZER,660,12);}
+     if(a){
+       if(v.selected==SetBack)return SysAction::Menu;
+       v.editing=v.selected;v.field=0;v.shown=Clock::local();
+       gameTone(BUZZER,880,40);
+     }
+   }
+   if(now-inputAt>=menuIdleMs)return SysAction::Sleep;
+   if(repaint){
+     memcpy(view.getBuffer(),shade,320*240*2);
+     drawSettings(view,v,panelX);
+     tft.drawRGBBitmap(0,0,view.getBuffer(),320,240);
+     repaint=false;
+   }
+   delay(8);
+ }
+}
+
 // MENU (or a return from sleep) inside a game: the frozen frame is dimmed and the menu
-// slides up over it. under = the screen as the game left it.
+// strip slides in over it from the right. under = the screen as the game left it.
 static SysAction pauseMenu(const uint16_t* under){
  using namespace PauseMenu;
  GameCanvas16 shade(320,240),view(320,240);
  if(!shade.getBuffer()||!view.getBuffer())return SysAction::Close;
  darken(under,shade.getBuffer());
  const bool inGame=gameRunning;
- const int count=rows(inGame),restY=(240-panelH(inGame)-14)/2;
+ const int count=rows(inGame);
  int selected=Continue;
  Hardware::clear();
  const uint32_t opened=millis();
  uint32_t inputAt=opened;
  bool repaint=true;
- auto show=[&](int y){
+ auto show=[&](int x){
    memcpy(view.getBuffer(),shade.getBuffer(),320*240*2);
-   draw(view,inGame,selected,y);
+   draw(view,inGame,selected,x);
    tft.drawRGBBitmap(0,0,view.getBuffer(),320,240);
  };
  // Slide in.
  while(true){
    const int p=UiMotion::ease(millis()-opened,slideMs);
-   show(240-(240-restY)*p/UiMotion::full);
+   show(320-panelW*p/UiMotion::full);
    if(p==UiMotion::full)break;
    delay(UiMotion::frameMs);
  }
@@ -436,12 +704,16 @@ static SysAction pauseMenu(const uint16_t* under){
      if(selected==Volume){systemMuted=false;systemVolume=systemVolume>=100?0:systemVolume+10;applyVolume();gameTone(BUZZER,880,40);repaint=true;}
      if(selected==Sound){systemMuted=!systemMuted;applyVolume();if(!systemMuted)gameTone(BUZZER,880,40);repaint=true;}
      if(selected==Sleep){result=SysAction::Sleep;break;}
-     if(selected==PowerOff){result=SysAction::PowerOff;break;}
+     if(selected==Settings){
+       const SysAction next=settingsPage(view,shade.getBuffer(),inputAt);
+       if(next!=SysAction::Menu){result=next;break;}
+       Hardware::clear();repaint=true;
+     }
      if(selected==Quit){result=SysAction::Quit;break;}
    }
    // A forgotten pause menu should not drain the battery.
    if(now-inputAt>=menuIdleMs){result=SysAction::Sleep;break;}
-   if(repaint){show(restY);repaint=false;}
+   if(repaint){show(panelX);repaint=false;}
    delay(8);
  }
  Preferences p;if(p.begin("system",false)){p.putUChar("volume",systemVolume);p.putBool("mute",systemMuted);p.end();}
@@ -480,6 +752,7 @@ static void systemSession(bool fromPower){
 
 static void systemService(){
  if(!Hardware::running||gamesMenuRequested)return;
+ Clock::tick();
  const bool power=Hardware::take(Controls::Power);
  const bool menu=!power&&Hardware::take(Controls::Menu);
  if(!power&&!menu)return;
@@ -500,4 +773,4 @@ static void systemService(){
  if(dir!=oldDir){position+=dir;oldDir=dir;at=millis()+400;}else if(dir&&int32_t(millis()-at)>=0){position+=dir;at=millis()+120;}
 }
 #endif
-static void gameDelay(unsigned long ms){systemService();delay(ms);}
+static void gameDelay(unsigned long ms){systemService();petTick();delay(ms);}

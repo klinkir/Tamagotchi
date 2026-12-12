@@ -66,7 +66,7 @@ int main(){
   std::vector<uint16_t> dry(tft.getBuffer(),tft.getBuffer()+320*240);
   for(int frame=0;frame<100;++frame){
     gmStep(pct==10 ? 0.45f : pct==50 ? 1.0f : 1.5f,50);
-    if(gmSpilled()){wReset();wLevel=gFoamHeight=0;}
+    if(gmSpilled()){wReset();wLevel=gFoamHeight=0;gSpillOccurred=false;gSpillAt=0;}  // No overflow art here.
     gmDrawGlass(true,50);
     for(int y=GM_GY;y<GM_GY+GM_CH;++y)for(int x=GM_GX;x<GM_GX+GM_CW;++x){
       if(gmInside(x,y)||(x>=226&&x<=227&&y<GM_TOP))continue;
@@ -116,7 +116,7 @@ int main(){
   for(int pos=0;pos<2;pos++)for(int y=0;y<11;y++)for(int x=0;x<7;x++){
     int digit=pos ? seconds%10 : seconds/10;
     bool ink=PourTimeClock::DigitRows[digit][y] & (1<<(6-x));
-    assert(tft.getPixel(269+pos*9+x,119+y)==(ink?PourTimeClock::DigitColor:PourTimeClock::FaceBackground));
+    assert(tft.getPixel(PourTimeClock::FaceX+2+pos*9+x,PourTimeClock::FaceY+1+y)==(ink?PourTimeClock::DigitColor:PourTimeClock::FaceBackground));
   }
  };
  gmStart();checkClock(60);
@@ -130,7 +130,7 @@ int main(){
  gmServe();assert(gMoney<10 && gGooseMood!=GOOSE_THUMBS_UP);
  gmNewCustomer();
  struct Case{int level,points;GooseMood mood;const char* name;};
- for(auto c:{Case{70,5,GOOSE_THUMBS_UP,"perfect"},Case{76,3,GOOSE_HAPPY,"good"},Case{80,1,GOOSE_HAPPY,"okay"},Case{30,0,GOOSE_CHEEK_TEAR,"sad"},Case{105,0,GOOSE_ANGRY,"angry"},Case{129,0,GOOSE_OVERFLOW,"spill"}}){
+ for(auto c:{Case{70,5,GOOSE_THUMBS_UP,"perfect"},Case{76,3,GOOSE_THUMBS_UP,"good"},Case{80,1,GOOSE_HAPPY,"okay"},Case{30,0,GOOSE_CHEEK_TEAR,"sad"},Case{105,0,GOOSE_ANGRY,"angry"},Case{129,0,GOOSE_OVERFLOW,"spill"}}){
   wReset();gFoamHeight=0;gSpillOccurred=false;wLevel=c.level;gTarget=70;gMoney=0;gmServe();assert(gMoney==c.points&&gGooseMood==c.mood&&gmState==GM_RESULT);
   const int tearMs[]={0,100,165,230,295,360,425,490,555,620,685,750,815,880,950,1030};
   const int spillMs[]={0,65,120,175,230,275,925,1035};
@@ -165,10 +165,10 @@ int main(){
  gmStart();assert(gmState==GM_PLAY&&gGooseMood==GOOSE_IDLE&&gMoney==0&&wLevel==0);
  delete gmGlass;delete gmGoose;gmGlass=gmGoose=nullptr;prefs.end();
  inputs();fakeNow=100000;bool served=false,newCustomer=false;unsigned long start=fakeNow;
- tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=1000&&t<1060))?LOW:HIGH;pins[BTN2]=(t>=400&&t<950)?LOW:HIGH;pins[BTN1]=((t>=2400&&t<2460)||t>=2700)?LOW:HIGH;if(t>=2500&&t<2700)assert(gmState==GM_PLAY||gmState==GM_RESULT);if(gmState==GM_RESULT){served=true;assert(gGooseMood!=GOOSE_IDLE);}if(served&&gmState==GM_PLAY){newCustomer=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<3000);};
+ tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=1900&&t<1960))?LOW:HIGH;pins[BTN2]=(t>=1250&&t<1800)?LOW:HIGH;pins[BTN1]=((t>=4300&&t<4360)||t>=4600)?LOW:HIGH;if(t>=4400&&t<4600)assert(gmState==GM_PLAY||gmState==GM_RESULT);if(gmState==GM_RESULT){served=true;assert(gGooseMood!=GOOSE_IDLE);}if(served&&gmState==GM_PLAY){newCustomer=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<5000);};
  runGame();tick={};assert(served&&newCustomer&&gmGlass==nullptr&&gmGoose==nullptr);
  inputs();fakeNow=200000;start=fakeNow;bool spill=false,over=false,restart=false;
- tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=3500&&t<3560)||(t>=61200&&t<61260))?LOW:HIGH;pins[BTN2]=t>=400&&t<3500?LOW:HIGH;pins[BTN1]=t>=61800?LOW:HIGH;if(t>=3400&&t<3500){assert(gmState==GM_PLAY&&gSpillOccurred);assert(gmFillHeight()<=GM_MAX_LEVEL+0.001f);}if(gmState==GM_RESULT&&gGooseMood==GOOSE_OVERFLOW){spill=true;assert(gGooseMood==GOOSE_OVERFLOW);}if(gmState==GM_OVER){over=true;assert(t>=60300&&t<61220);}if(over&&gmState==GM_PLAY){restart=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<63000);};
+ tick=[&](){auto t=fakeNow-start;pins[BTN3]=((t>=300&&t<360)||(t>=4400&&t<4460)||(t>=66000&&t<66060))?LOW:HIGH;pins[BTN2]=t>=1300&&t<4400?LOW:HIGH;pins[BTN1]=((t>=67500&&t<67560)||(t>=67900&&t<67960))?LOW:HIGH;if(t>=4300&&t<4400){assert(gmState==GM_PLAY&&gSpillOccurred);assert(gmFillHeight()<=GM_MAX_LEVEL+0.001f);}if(gmState==GM_RESULT&&gGooseMood==GOOSE_OVERFLOW){spill=true;assert(gGooseMood==GOOSE_OVERFLOW);}if(gmState==GM_OVER){over=true;assert(t>=61000&&t<67300);}if(over&&gmState==GM_PLAY){restart=true;assert(gGooseMood==GOOSE_IDLE);}assert(t<69000);};
  runGame();tick={};assert(spill&&over&&restart&&gmGlass==nullptr&&gmGoose==nullptr);
  // One encoder event must not leave queued liquid; the encoder button cannot serve.
  inputs();fakeNow=300000;start=fakeNow;
@@ -176,14 +176,15 @@ int main(){
  float stoppedVolume=0;
  tick=[&](){
    auto t=fakeNow-start;
-   pins[BTN3]=((t>=300&&t<360)||(t>=1000&&t<1060))?LOW:HIGH;
-   pins[ENC_SW]=(t>=600&&t<800)?LOW:HIGH;
-   pins[BTN1]=((t>=1400&&t<1460)||t>=1700)?LOW:HIGH;
-   if(t>=450&&!dialMoved){position+=2;dialMoved=true;}
-   if(t>=520&&!measured){stoppedVolume=wLevel+gFoamHeight*0.25f;measured=true;assert(stoppedVolume>0);}
-   if(t>=540&&t<1000){assert(gmState==GM_PLAY);assert(fabs(wLevel+gFoamHeight*0.25f-stoppedVolume)<0.001f);}
-   if(gmState==GM_RESULT){assert(t>=1000);manualResult=true;}
-   assert(t<2000);
+   // Shift start (jar slides in, first mug drops) takes about 0.9 s.
+   pins[BTN3]=((t>=300&&t<360)||(t>=1900&&t<1960))?LOW:HIGH;
+   pins[ENC_SW]=(t>=1500&&t<1700)?LOW:HIGH;
+   pins[BTN1]=((t>=2300&&t<2360)||t>=2600)?LOW:HIGH;
+   if(t>=1350&&!dialMoved){position+=2;dialMoved=true;}
+   if(t>=1420&&!measured){stoppedVolume=wLevel+gFoamHeight*0.25f;measured=true;assert(stoppedVolume>0);}
+   if(t>=1440&&t<1900){assert(gmState==GM_PLAY);assert(fabs(wLevel+gFoamHeight*0.25f-stoppedVolume)<0.001f);}
+   if(gmState==GM_RESULT){assert(t>=1900);manualResult=true;}
+   assert(t<2900);
  };
  runGame();tick={};assert(dialMoved&&measured&&manualResult);
  hmCv=new GFXcanvas16(HM_CW,HM_CH);hmColors();hmLoad();hmMask=hmLowMask();hmRedrawAll();snapshot("home");delete hmCv;hmCv=nullptr;

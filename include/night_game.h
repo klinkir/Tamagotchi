@@ -2,10 +2,15 @@
 #include "night_core.h"
 #include "night_art.h"
 #include "night_accountant_art.h"
+#include "night_angry_art.h"
+#include "night_special_art.h"
+#include "night_event_art.h"
 #include "night_face.h"
 #include "night_scene_ui.h"
 #ifdef REAL_P4
 #include "night_audio.h"
+#include "night_special_audio.h"
+#include "night_event_audio.h"
 #endif
 namespace NightUI {
 static void present(GFXcanvas1&c,GFXcanvas1&previous,uint16_t*strip,bool first){
@@ -57,25 +62,45 @@ static void cover(GFXcanvas1& c){
  bg(c,NightArt::cover);
 }
 // The accountant walks in his place in the rotation, so draw him instead of visitors[id].
+// The special guests, as visitors: first portrait, back, the rules they fit, walk.
+// Every one of them wears a cap or hat (the helmet rule); the courier comes as a pair with
+// his live parcel. The photographer's camera and the rewinding robot count as gear; the
+// puppeteer comes as a pair with his sock, under a hood.
+static const Visitor specialGuests[6]={
+ {NightSpecialArt::inspector_glare,NightSpecialArt::inspector_back,1<<4,0},
+ {NightSpecialArt::courier_polite,NightSpecialArt::courier_back,(1<<4)|(1<<5),0},
+ {NightSpecialArt::mime_closed,NightSpecialArt::mime_back,1<<4,0},
+ {NightEventArt::photographer_ready,NightEventArt::photographer_back,1<<3,0},
+ {NightEventArt::rewind_greet,NightEventArt::rewind_back,1<<3,0},
+ {NightEventArt::puppeteer_downcast,NightEventArt::puppeteer_back,(1<<4)|(1<<5),0}};
 static const Visitor& guestArt(const Visit& v){
- return v.accountant()?NightAccountantArt::guest:visitors[v.id];
+ if(v.special)return specialGuests[v.special-1];
+ return v.angry?NightAngryArt::guest:v.accountant()?NightAccountantArt::guest:visitors[v.id];
 }
 }
 
+#include "night_street.h"
+#include "night_doorkeeper_art.h"
+#include "night_pay_machine.h"
+#include "night_arms_art.h"
 #include "night_window_scene.h"
 #include "night_visit_scene.h"
+#include "night_subtitles.h"
 
 namespace NightUI {
 static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,
                  NightFace::Pose face={},float look=0,float tilt=0){
  switch(v.phase){
-  case Door:case Refused:NightWindow::draw(c,v,camera,look,tilt,shake,face);break;
+  case Door:case Refused:NightWindow::draw(c,v,camera,look,tilt,shake,face);NightSubtitles::draw(c,v);break;
   case Entry:NightVisitScene::entry(c,v);break;
   case Choose:case Eating:case Clear:case Sweep:NightVisitScene::table(c,v);break;
   case Hall:NightVisitScene::hall(c,v);break;
   case Rest:NightVisitScene::rest(c,v);break;
+  case Sigh:NightVisitScene::sigh(c,v);break;
   case Report:NightVisitScene::report(c,v);break;
  }
+ // The photographer's flash: the whole screen white, over the scene and the interface.
+ if(v.phase==Door&&v.special==Photographer&&v.flashed&&v.age-v.flashAt<NightEventArt::flashMs)c.fillScreen(1);
  if(paused)NightSceneUI::pausePlate(c);
 }
 #ifndef NIGHT_RENDER_TEST
@@ -84,6 +109,39 @@ static void sound(const NightAudio::Clip& s){Speaker::playPCM(s.samples,s.count)
 #else
 static void soundKnock(){gameTone(BUZZER,160,90);}
 #endif
+// One-off effects of the special guests' scenes (paper, parcel, cloth); a tick on the buzzer
+// where there is no speaker.
+enum class Effect : uint8_t { PaperFlip, ParcelRustle, ParcelScurry, MimeCloth, CameraClick, PhotoPrint,
+                              Whisper, PuppetBark, RewindForward, RewindReverse };
+#ifdef REAL_P4
+static const NightAudio::Clip* const effectClips[10]={
+ &NightSpecialAudio::paper_flip,&NightSpecialAudio::parcel_rustle,&NightSpecialAudio::parcel_scurry,
+ &NightSpecialAudio::mime_cloth,&NightEventAudio::camera_click,&NightEventAudio::photo_print,
+ &NightEventAudio::puppeteer_whisper,&NightEventAudio::puppet_bark,&NightEventAudio::rewind_forward,
+ &NightEventAudio::rewind_reverse};
+#endif
+static void effect(Effect e){
+#ifdef REAL_P4
+ sound(*effectClips[int(e)]);
+#else
+ static const uint16_t pitch[10]={1900,700,1200,500,2600,900,350,260,620,520};
+ static const uint16_t length[10]={25,25,25,25,25,60,90,70,160,160};
+ gameTone(BUZZER,pitch[int(e)],length[int(e)]);
+#endif
+}
+// The rewinding guest's track, picked up where it was after a pause.
+static void resumeRewind(const Visit& v){
+#ifdef REAL_P4
+ if(v.special!=Rewind||v.phase!=Door||!v.inspected)return;
+ const uint32_t seen=v.age-v.seenAt;
+ if(seen>=2*NightEventArt::rewindMs)return;
+ const auto& clip=*effectClips[int(seen<NightEventArt::rewindMs?Effect::RewindForward:Effect::RewindReverse)];
+ const uint32_t at=(seen%NightEventArt::rewindMs)*16;   // 16 samples a millisecond.
+ if(at<clip.count)Speaker::playPCM(clip.samples+at,clip.count-at);
+#else
+ (void)v;
+#endif
+}
 static void save(const Visit& v){
  Preferences p;if(!p.begin("nightvis",false))return;
  uint32_t state=uint32_t(v.id)|(uint32_t(v.shift)<<5)|(uint32_t(v.inShift)<<8)|(uint32_t(v.visits)<<11)|(uint32_t(v.money&8191)<<19);
@@ -106,8 +164,9 @@ static void calculatorBeep(bool ok){
 // Leaving mid-visit. Only the guest's identity is stored, not the phase, so a guest
 // who has already paid counts as done: otherwise they would come back and pay again.
 static void saveOnExit(Visit v){
+ // Once the guest has paid, the sigh, the clearing up and the rest belong to the visit that's over.
  if(v.phase==Hall&&v.paid){++v.visits;v.next();}
- else if(v.phase==Rest)v.next();
+ else if(v.phase==Sigh||v.phase==Clear||v.phase==Sweep||v.phase==Rest)v.next();
  save(v);
 }
 #endif
@@ -130,7 +189,7 @@ static void runNightVisitors(){
  bool zoomHeld=false;
  nightOwnsDpad=true;
 #endif
- uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0;
+ uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0,nextChat=0;
  face.reset(v.id,last);
  NightWindow::Motion camera,shutterDisplay,look,tilt;
  int gazeX=0,gazeY=0,heldX=0,heldY=0;
@@ -160,29 +219,80 @@ static void runNightVisitors(){
   const int padX=lookDirection!=heldX?lookDirection:0,padY=tiltDirection!=heldY?tiltDirection:0;
   heldX=lookDirection;heldY=tiltDirection;
   bool eligible=(guestArt(v).tags&(1<<v.shift))!=0;
-  if(paused){if(b){saveOnExit(v);break;}if(a)paused=false;}
+  if(paused){if(b){saveOnExit(v);break;}if(a){paused=false;resumeRewind(v);}}
   else if(b){paused=true;gameNoTone(BUZZER);face.stopVoice();}
   else{
    face.advance(dt);
    Phase before=v.phase;
    const bool wasPaid=v.paid;
+   const bool flashedBefore=v.flashed;
    if(before==Door){
     if(calculatorOut){
-     if(v.calculatorReady()&&(padX||padY)){v.press(padX,padY);gameTone(BUZZER,1760,12);}
-     if(a&&v.calculatorReady()){v.submit();calculatorBeep(v.answerOk);}
+     if(v.calculatorReady()&&(padX||padY)){v.moveKey(padX,padY);gameTone(BUZZER,1320,8);}
+     if(a&&v.calculatorReady()){
+      const uint8_t key=v.pressKey();
+      if(key==Equals)calculatorBeep(v.answerOk);else gameTone(BUZZER,1760,14);
+     }
     }
     v.window(d);
     shutterDisplay.move(v.shutter,dt,75.0f,.15f);
     if(shutterDisplay.value<=0){shutterDisplay={};v.finishClosing(eligible);}
-    else if(shutterDisplay.value>=100)shutterDisplay={100,0};
+    else if(shutterDisplay.value>=100){shutterDisplay={100,0};v.fullyOpen();}
     if(zoom&&v.shutter>0)v.zoom=!v.zoom;
     if(a&&v.shutter>=34&&!v.accountant())v.decide(true,eligible);
    }else if(before==Choose){
-    v.food=((v.food+d%8)%8+8)%8;if(a)v.serve();
-   }else if(before==Clear&&a){
-    if(v.plate)v.remove();else v.sweep();
+    v.turnFood(d%8);if(a)v.serve();
+   }else if(before==Clear||before==Sweep){
+    // The tentacle: the D-pad drives its tip, A grabs the plate under it; once the brush is
+    // done, A puts the stack back on the table.
+    v.moveTip(lookDirection,tiltDirection,dt);
+    if(a){
+     if(before==Sweep){if(v.putDown())gameTone(BUZZER,392,40);else if(!v.setDown)gameTone(BUZZER,180,25);}
+     else if(v.plate){if(v.grab())gameTone(BUZZER,520+v.held()*130,30);else gameTone(BUZZER,180,25);}
+     else v.sweep();
+    }
    }
-   if(before==v.phase)v.update(dt,a&&(before==Entry||before==Hall||before==Rest||before==Refused||before==Report));
+   const uint32_t ageBefore=v.age;
+   const bool leanedBefore=v.mimeLeaned;
+   if(before==v.phase)v.update(dt,a&&(before==Entry||before==Hall||before==Sigh||before==Rest||before==Refused||before==Report));
+   // The special guests' scenes run on game time, so the pause holds them; each sound once.
+   const auto crossed=[&](uint32_t from,uint32_t at){return ageBefore-from<at&&v.age-from>=at;};
+   if(v.special&&before==Door&&v.phase==Door&&v.inspected){
+    if(v.special==Inspector&&crossed(v.seenAt,NightSpecialArt::inspectorFlipAt))effect(Effect::PaperFlip);
+    if(v.special==Courier&&crossed(v.seenAt,NightSpecialArt::courierRustleAt))effect(Effect::ParcelRustle);
+   }
+   if(v.special==Courier&&before==Choose&&v.phase==Choose&&crossed(0,tableArrivalDuration))effect(Effect::ParcelScurry);
+   if(v.special==Mime&&!leanedBefore&&v.mimeLeaned)effect(Effect::MimeCloth);
+   // The event guests: the shutter's click with the flash, the print coming out; the
+   // puppeteer's whisper and his sock's snap; the rewinding guest's track backwards and his
+   // second hello. Leaving the door ends whatever is still playing.
+   if(v.special==Photographer&&!flashedBefore&&v.flashed)effect(Effect::CameraClick);
+   if(v.phase==Door&&before==Door){
+    if(v.special==Photographer&&v.flashed&&crossed(v.flashAt,NightEventArt::photoPrintAt))effect(Effect::PhotoPrint);
+    if(v.special==Puppeteer&&v.revealed){
+     if(crossed(v.revealAt,NightEventArt::whisperAt))effect(Effect::Whisper);
+     if(crossed(v.revealAt,NightEventArt::barkAt))effect(Effect::PuppetBark);
+    }
+    if(v.special==Rewind&&v.inspected){
+     if(crossed(v.seenAt,NightEventArt::rewindMs))effect(Effect::RewindReverse);
+     if(crossed(v.seenAt,2*NightEventArt::rewindMs)){
+#ifdef REAL_P4
+      sound(NightEventAudio::rewindVoice[NightFace::Greeting]);
+#else
+      gameTone(BUZZER,880,60);
+#endif
+     }
+    }
+   }
+   if(v.special>=Photographer&&before==Door&&v.phase!=Door)gameNoTone(BUZZER);
+   if(before==Rest&&v.phase==Rest&&ageBefore<restKnockAge&&v.age>=restKnockAge){
+    // The next guest knocks while the doorkeeper is still wiping his brow.
+#ifdef REAL_P4
+    sound(NightAudio::knocks[(v.id+7)%25%3]);
+#else
+    soundKnock();
+#endif
+   }
    if(before==Hall&&!wasPaid&&v.paid&&v.correct&&v.served)gameTone(BUZZER,1047,55);
    if(before!=Report&&v.phase==Report){
     // A stamp thud for a reprimand, a short rising chime for a clean shift.
@@ -191,21 +301,58 @@ static void runNightVisitors(){
     save(v);
    }
    if(before!=Door&&v.phase==Door){
-    save(v);nextKnock=0;shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);
+    save(v);nextKnock=0;nextChat=0;
+    // Coming from the rest the knock has just been heard: the guest knocks again later.
+    if(before==Rest){v.knock=false;nextKnock=6000;}
+   shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);
    }
    if(v.phase==Door&&!v.shutter&&v.age>=nextKnock)v.knock=true;
    if(v.knock&&v.phase==Door&&!v.shutter){
-    v.knock=false;knockAt=v.age;nextKnock=v.age+8000+(v.id*213)%6000;
+    v.knock=false;knockAt=v.knockAt=v.age;
+    // The angry guest doesn't wait long before he bangs again.
+    nextKnock=v.age+(v.angry?3200:8000+(v.id*213)%6000);
 #ifdef REAL_P4
-    sound(NightAudio::knocks[v.id%3]);
+    if(v.special==Rewind)sound(NightEventAudio::rewind_knock);
+    else sound(NightAudio::knocks[v.angry?2:v.id%3]);
 #else
     soundKnock();
 #endif
+   }
+   if(v.angry&&(v.greeting||v.mutter||v.refusal)){
+    // No words from him, just a growl.
+    gameTone(BUZZER,v.refusal?82:110,v.refusal?260:180);
+    v.greeting=v.mutter=v.refusal=false;
+   }
+   if(v.special==Rewind&&v.greeting){
+    // His hello is the start of the track he then plays backwards.
+    effect(Effect::RewindForward);
+    v.greeting=false;
+   }
+   if(v.special&&(v.greeting||v.mutter||v.refusal)){
+    // Their own recorded voices; the mime says nothing. The puppeteer's sock does the
+    // talking until he shows himself.
+    if(v.special!=Mime)v.chatAt=v.age;
+#ifdef REAL_P4
+    const int line=v.refusal?NightFace::Refusal:v.mutter?NightFace::Mutter:NightFace::Greeting;
+    if(v.special==Inspector)sound(NightSpecialAudio::inspectorVoice[line]);
+    else if(v.special==Courier)sound(NightSpecialAudio::courierVoice[line]);
+    else if(v.special==Photographer)sound(NightEventAudio::photographerVoice[line]);
+    else if(v.special==Rewind)sound(NightEventAudio::rewindVoice[line]);
+    else if(v.special==Puppeteer)sound(v.revealed||line==NightFace::Refusal?NightEventAudio::puppeteerVoice[line]:NightEventAudio::puppet_bark);
+#else
+    if(v.special==Puppeteer&&!v.revealed&&!v.refusal)effect(Effect::PuppetBark);
+#endif
+    v.greeting=v.mutter=v.refusal=false;
    }
    if(v.accountant()&&(v.greeting||v.mutter||v.refusal)){
     // He has no recorded voice: the calculator chirps hello, and the result beeps are his reply.
     if(v.greeting){gameTone(BUZZER,2349,30);delay(45);gameTone(BUZZER,2349,30);}
     v.greeting=v.mutter=v.refusal=false;
+   }
+   // While the player studies them, a guest keeps talking to themselves now and then.
+   if(v.greeting)nextChat=v.age+4500+(v.id*377)%2500;
+   if(v.phase==Door&&!v.accountant()&&!v.angry&&v.special!=Mime&&nextChat&&v.shutter>=34&&v.age>=nextChat&&!face.pose().talk){
+    v.mutter=true;nextChat=v.age+6500+(v.id*613+v.age)%3500;
    }
    if(v.greeting||v.mutter||v.refusal){
     const auto voice=v.refusal?NightFace::Refusal:v.mutter?NightFace::Mutter:NightFace::Greeting;
@@ -229,10 +376,10 @@ static void runNightVisitors(){
    drawAt+=32;if(int32_t(now-drawAt)>=0)drawAt=now+32;
    int shake=0;
    if(v.phase==Door&&!v.shutter){
-    static const int hits[3][4]={{0,190,420,-1},{0,280,-1,-1},{0,120,260,480}};
-    for(int hit:hits[v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90)){
+    static const int hits[4][5]={{0,190,420,-1,-1},{0,280,-1,-1,-1},{0,120,260,480,-1},{0,110,220,330,440}};
+    for(int hit:hits[v.angry?3:v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90)){
      const float t=float(v.age-knockAt-hit)/90;
-     shake=lroundf(3*sinf(t*9.42f)*(1-t));
+     shake=lroundf((v.angry?6:3)*sinf(t*9.42f)*(1-t));
     }
    }
    Visit visual=v;

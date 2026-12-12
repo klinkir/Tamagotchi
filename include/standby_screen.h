@@ -124,13 +124,17 @@ static void drawEyeMotion(Display& display, uint16_t from, uint16_t to, int prog
   drawRayMotion(display, StandbyArt::rightRays, Controls::B, from, to, progress);
 }
 
+// The pet alone on black, eyes as `wake` has them.
 template <typename Display>
-static void drawScreen(Display& display, const Wake& wake, const DisplayData& data) {
+static void drawPet(Display& display, const Wake& wake) {
   display.fillScreen(background);
   drawSprite(display, StandbyArt::asleep);
   if (!wake.eyes) sleepLetters(display, UiMotion::full);
   if (wake.eyes) drawEyeMotion(display, 0, wake.eyes, UiMotion::full);
+}
 
+// Date, clock, days together and battery (left column and top-right corner).
+static void drawInfo(Adafruit_GFX& display, const DisplayData& data) {
   char text[24];
   snprintf(text,sizeof(text),"%02u.%02u.%04u",data.day,data.month,data.year);
   value(display,20,24,text);
@@ -146,5 +150,11 @@ static void drawScreen(Display& display, const Wake& wake, const DisplayData& da
   display.fillRect(278,24,19,9,background);
   display.fillRect(300,26,2,5,outline);
   display.fillRect(280,26,(15*data.battery+99)/100,5,outline);
+}
+
+template <typename Display>
+static void drawScreen(Display& display, const Wake& wake, const DisplayData& data) {
+  drawPet(display, wake);
+  drawInfo(display, data);
 }
 }
