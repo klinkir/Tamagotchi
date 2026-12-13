@@ -25,6 +25,7 @@
 | `include/*.h` | вся логика игр и сгенерированная графика: `*_game.h`/`*_core.h` для логики, `*_art.h`/`*_audio.h` для данных |
 | `lib/robots/src/` | игра про робота (`rb_*`), один и тот же код для приставки и для ПК |
 | `desktop/robots/` | ПК-версия игры про робота для Windows (`build.ps1`, автотест) |
+| `desktop/emulator/` | эмулятор приставки для Windows: прошивка из `src/main.cpp` с заглушками железа ESP32-P4 (`build.ps1` собирает exe и ZIP) |
 | `scripts/build_*.py` | превращают картинки и звуки из `assets/` в заголовки `include/*_art.h`/`*_audio.h` |
 | `scripts/robots/build_pack.py` | собирает `ch1.pak` из `assets/robots/art/` |
 | `scripts/export_resources.py` | собирает файлы `.tgr` для microSD (`sdcard/tamagotchi/`) |
@@ -53,6 +54,10 @@
 ПК-версия игры про робота (нужны g++ MinGW-w64 и Python с Pillow и numpy):
 `powershell -ExecutionPolicy Bypass -File desktop\robots\build.ps1 -Run`
 
+Эмулятор всей приставки (нужен только g++ MinGW-w64, например WinLibs из winget):
+`powershell -ExecutionPolicy Bypass -File desktop\emulator\build.ps1 -Run`. Готовый архив для раздачи:
+`desktop\emulator\build\Tamagotchi-Emulator.zip`.
+
 Публикация прошивки на сайт: сначала собрать `esp32-p4-wifi6-r3`, затем
 `python scripts/publish_firmware.py -m "Что нового: ..."` (с `--push` скрипт ещё и отправит на GitHub).
 Скрипт ищет `boot_app0.bin` в `C:\.platformio\...`: на другом компьютере путь может отличаться.
@@ -62,6 +67,8 @@
 - Host-тесты: `python3 test/host/run.py`. Нужны g++ и библиотеки PlatformIO из сборки `esp32-s3-devkitc-1`;
   рассчитаны на Linux и macOS (sanitizers).
 - Игра про робота: `desktop/robots/autotest.sh "<сценарий>" [кадры]` сохраняет кадры в `desktop/robots/build/shots/`.
+- Эмулятор: `Tamagotchi.exe --script <файл>` проигрывает сценарий (`wait мс`, `press A`, `hold E мс`, `shot имя`, `quit`)
+  и сохраняет снимки экрана (BMP) рядом со сценарием; окно при этом свёрнуто.
 - В Wokwi нет звука, microSD и AS5600 (его заменяет ручка KY-040). Скорость кадров в симуляторе не равна скорости на плате.
 
 ## Правила работы

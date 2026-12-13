@@ -9,3 +9,6 @@ tmp/
 
 # robot game PC test build (exe, saves, playtest log, autoplay shots)
 desktop/robots/build/
+
+# console emulator build (exe, zip, objects)
+desktop/emulator/build/
