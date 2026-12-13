@@ -6,3 +6,6 @@
 
 # host-test builds and snapshots
 tmp/
+
+# robot game PC test build (exe, saves, playtest log, autoplay shots)
+desktop/robots/build/

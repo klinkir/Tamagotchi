@@ -1290,12 +1290,8 @@ static void sounds(uint16_t ev,Beeper& bp,Fx& fx,const LR::Game& g,uint32_t now)
   for(uint16_t h:{1047,1319,1568,2093})bp.push(h,70);
   char s[24];
   if(ev&LR::EvNewFloor){snprintf(s,sizeof(s),"NEW FLOOR %d!",g.floors);newFloorIdx=g.floors-1;newFloorAt=now;}
-  if(ev&LR::EvTopFloor){
-   char t[24];
-   snprintf(t,sizeof(t),"TOP FLOOR!");
-   fx.sayLater(t,now+1800);
-  }
   else snprintf(s,sizeof(s),"LEVEL %d!",g.level);
+  if(ev&LR::EvTopFloor)fx.sayLater("TOP FLOOR!",now+1800);
   fx.say(s,now);
  }else if(ev&LR::EvDeliver){bp.push(1568,40);bp.push(2093,70);}
  if(ev&LR::EvDoorOpen){bp.push(1319,70);bp.push(1047,110);}

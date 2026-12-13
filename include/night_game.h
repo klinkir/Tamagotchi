@@ -166,7 +166,13 @@ static void calculatorBeep(bool ok){
 static void saveOnExit(Visit v){
  // Once the guest has paid, the sigh, the clearing up and the rest belong to the visit that's over.
  if(v.phase==Hall&&v.paid){++v.visits;v.next();}
- else if(v.phase==Sigh||v.phase==Clear||v.phase==Sweep||v.phase==Rest)v.next();
+ else if(v.phase==Sigh||v.phase==Clear||v.phase==Sweep||v.phase==Rest||v.phase==Refused)v.next();
+ else if(v.phase==Entry||v.phase==Choose||v.phase==Eating||v.phase==Hall){
+  // Let in but not yet paid: the guest comes back to the window, so take back the
+  // verdict already counted for the shift, or the report would count it twice.
+  if(!v.correct){if(v.shiftWrong)--v.shiftWrong;}
+  else if(!v.angry&&v.shiftRight)--v.shiftRight;
+ }
  save(v);
 }
 #endif
