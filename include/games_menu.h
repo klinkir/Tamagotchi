@@ -237,7 +237,8 @@ static void gamesMenuOpen(int selected) {
   // sends counts as drawn by the game.
   const uint32_t waitFrom = millis();
   while (tft.pending() && millis() - waitFrom < 80) delay(1);
-  GameOpen::shut(selected == Pour ? GameOpen::Beer : selected == GamesMenu::LiftRush ? GameOpen::Lift : GameOpen::Doors);
+  GameOpen::shut(selected == Pour ? GameOpen::Beer : selected == GamesMenu::LiftRush ? GameOpen::Lift
+                 : selected == GamesMenu::NightVisitors ? GameOpen::Shutter : GameOpen::Doors);
 #else
   (void)selected;
 #endif

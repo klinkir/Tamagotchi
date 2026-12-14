@@ -88,10 +88,27 @@ static const Visitor& guestArt(const Visit& v){
 #include "night_subtitles.h"
 
 namespace NightUI {
+// Letting a guest in: the doorkeeper's tentacle reaches up from the bottom right and
+// presses the button where the door lever was; once it is in, the guest comes in.
+constexpr int32_t pressReachMs=430,pressDownMs=180,pressMs=820;
+
+// pressing: ms since A let the guest in, or -1.
 static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,
-                 NightFace::Pose face={},float look=0,float tilt=0){
+                 NightFace::Pose face={},float look=0,float tilt=0,int32_t pressing=-1){
  switch(v.phase){
-  case Door:case Refused:NightWindow::draw(c,v,camera,look,tilt,shake,face);NightSubtitles::draw(c,v);break;
+  case Door:case Refused:{
+   const float t=float(pressing);
+   const float press=pressing<pressReachMs?0:clamp01((t-pressReachMs)/pressDownMs);
+   NightWindow::draw(c,v,camera,look,tilt,shake,face,press);
+   if(pressing>=0){
+    int bx,by;float scale;
+    NightWindow::buttonOnScreen(camera,look,tilt,bx,by,scale);
+    const NightVisitScene::Point root={338,262},target={bx+int(lroundf(2*scale)),by+int(lroundf((1+1.5f*press)*scale))};
+    NightVisitScene::flexibleArm(c,root,NightVisitScene::between(root,target,ease(t/pressReachMs)),14,3);
+   }
+   NightSubtitles::draw(c,v);
+   break;
+  }
   case Entry:NightVisitScene::entry(c,v);break;
   case Choose:case Eating:case Clear:case Sweep:NightVisitScene::table(c,v);break;
   case Hall:NightVisitScene::hall(c,v);break;
@@ -195,6 +212,7 @@ static void runNightVisitors(){
  bool zoomHeld=false;
  nightOwnsDpad=true;
 #endif
+ int32_t pressing=-1;  // Letting the guest in: ms since the tentacle set off for the button.
  uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0,nextChat=0;
  face.reset(v.id,last);
  NightWindow::Motion camera,shutterDisplay,look,tilt;
@@ -240,12 +258,18 @@ static void runNightVisitors(){
       if(key==Equals)calculatorBeep(v.answerOk);else gameTone(BUZZER,1760,14);
      }
     }
-    v.window(d);
+    if(pressing<0)v.window(d);
     shutterDisplay.move(v.shutter,dt,75.0f,.15f);
     if(shutterDisplay.value<=0){shutterDisplay={};v.finishClosing(eligible);}
     else if(shutterDisplay.value>=100){shutterDisplay={100,0};v.fullyOpen();}
     if(zoom&&v.shutter>0)v.zoom=!v.zoom;
-    if(a&&v.shutter>=34&&!v.accountant())v.decide(true,eligible);
+    if(pressing<0&&a&&v.shutter>=34&&v.inspected&&!v.admitted&&!v.accountant())pressing=0;
+    else if(pressing>=0){
+     const int32_t was=pressing;
+     pressing+=int32_t(dt);
+     if(was<pressReachMs+pressDownMs&&pressing>=pressReachMs+pressDownMs)gameTone(BUZZER,880,35);
+     if(pressing>=pressMs){pressing=-1;v.decide(true,eligible);}
+    }
    }else if(before==Choose){
     v.turnFood(d%8);if(a)v.serve();
    }else if(before==Clear||before==Sweep){
@@ -310,7 +334,7 @@ static void runNightVisitors(){
     save(v);nextKnock=0;nextChat=0;
     // Coming from the rest the knock has just been heard: the guest knocks again later.
     if(before==Rest){v.knock=false;nextKnock=6000;}
-   shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);
+   shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);pressing=-1;
    }
    if(v.phase==Door&&!v.shutter&&v.age>=nextKnock)v.knock=true;
    if(v.knock&&v.phase==Door&&!v.shutter){
@@ -390,8 +414,9 @@ static void runNightVisitors(){
    }
    Visit visual=v;
    if(v.phase==Door||v.phase==Refused)visual.shutter=lroundf(shutterDisplay.value);
+   if(v.phase!=Door)pressing=-1;
    draw(canvas,visual,clamp01(camera.value),shake,paused,face.pose(),
-        constrain(look.value,-1.0f,1.0f),constrain(tilt.value,-1.0f,1.0f));
+        constrain(look.value,-1.0f,1.0f),constrain(tilt.value,-1.0f,1.0f),pressing);
    NightUI::present(canvas,previous,band.getBuffer(),first);first=false;
   }
  }

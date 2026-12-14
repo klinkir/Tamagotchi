@@ -5,6 +5,7 @@
 #include <atomic>
 #include "ui_motion.h"
 #include "lift_opening_art.h"
+#include "night_opening_art.h"
 
 // The openings of the games. The menu stretches the game's cover over the whole screen
 // (gamesMenuOpen in games_menu.h) and calls shut() with the game's style; the style then
@@ -27,10 +28,11 @@ enum Style : uint8_t {
   Doors,  // The cover splits into two doors that swing away into the screen.
   Beer,   // Beer pours in and fills the screen over the cover, then drains off the game.
   Lift,   // An old lift's folding gate shuts from both sides over the cover, then folds away.
+  Shutter,  // An iron roller shutter slams down over the cover, then rolls up off the game.
   styleCount
 };
-static constexpr uint32_t closeMs[styleCount] = {0, 560, 620};
-static constexpr uint32_t openMs[styleCount] = {620, 760, 820};
+static constexpr uint32_t closeMs[styleCount] = {0, 560, 620, 600};
+static constexpr uint32_t openMs[styleCount] = {620, 760, 820, 900};
 
 enum State : uint8_t { Idle, Shut, Swing };
 static std::atomic<uint8_t> state{Idle}, style{Doors};
@@ -84,6 +86,8 @@ struct Pose {
   // Lift: the gate column every screen column shows (-1 = none: what is behind shows there),
   // and whether the game or the cover is behind the gate.
   int16_t liftColumn[W];
+  // Shutter: where its bottom edge is on the screen.
+  int16_t shutterEdge;
   bool gameBehind;
   static constexpr int bubbleCount = 30;
   struct Bubble { int16_t x, y; int8_t r; } bubbles[bubbleCount];
@@ -216,6 +220,29 @@ static void liftPose(Pose& p, uint32_t t, bool opening) {
   p.gameBehind = opening;
 }
 
+// Night Visitors: an iron roller shutter, in the game's ink and paper, drops from the top
+// over the cover, slams down and bounces twice. Once the game is up it jerks, sticks for a
+// moment, then rolls up off the top. edge is the shutter's bottom edge on the screen.
+static void shutterPose(Pose& p, uint32_t t, bool opening) {
+  static constexpr uint32_t fall = 360;                    // closing: the drop, then bounces
+  static constexpr uint32_t settle = 140, jerk = 200;      // opening: a pause, the stuck jerk, then up
+  float edge;
+  if (!opening) {
+    if (t < fall) { const float u = t / float(fall); edge = H * u * u; }
+    else {
+      const float k = min(1.0f, (t - fall) / float(closeMs[Shutter] - fall));
+      edge = H - 12 * (1 - k) * fabsf(sinf(2 * 3.14159265f * k));
+    }
+  } else if (t < settle) edge = H;
+  else if (t < settle + jerk) edge = H - 9 * sinf(3.14159265f * (t - settle) / float(jerk));
+  else {
+    const float u = (t - settle - jerk) / float(openMs[Shutter] - settle - jerk);
+    edge = H * (1 - min(1.0f, u * u * (3 - 2 * u)));
+  }
+  p.shutterEdge = int16_t(lroundf(edge));
+  p.gameBehind = opening;
+}
+
 // Fills the pose for now; false when the opening has ended.
 static bool pose(Pose& p) {
   uint8_t st = state.load();
@@ -239,7 +266,8 @@ static bool pose(Pose& p) {
   p.state = st;
   p.at = now;
   const uint32_t t = st == Shut ? now - shutAt.load() : now - swingAt.load();
-  if (s == Lift) liftPose(p, t, st == Swing);
+  if (s == Shutter) shutterPose(p, t, st == Swing);
+  else if (s == Lift) liftPose(p, t, st == Swing);
   else if (s == Beer) beerPose(p, now, t, st == Swing);
   else doorsPose(p, t, st == Swing);
   return true;
@@ -310,8 +338,25 @@ static void liftRow(const Pose& p, int y, const uint16_t* frame, uint16_t* out) 
 }
 
 // Row y as the panel shows it: the opening over the game's frame row.
+static void shutterRow(const Pose& p, int y, const uint16_t* frame, uint16_t* out) {
+  static constexpr uint16_t paper = rgb(230, 230, 205), ink = rgb(16, 16, 16);  // The game's own two colours.
+  const int edge = p.shutterEdge;
+  const uint16_t* behind = p.gameBehind ? frame : cover + y * W;
+  if (y < edge) {
+    // The shutter (assets/night_opening_shutter.webp), its bottom bar at the edge.
+    const uint8_t* bits = NightOpeningArt::shutter[y - edge + H];
+    for (int x = 0; x < W; ++x) out[x] = bits[x >> 3] & (0x80 >> (x & 7)) ? paper : ink;
+    return;
+  }
+  // A dithered shadow just under the bottom bar.
+  const int below = y - edge;
+  for (int x = 0; x < W; ++x)
+    out[x] = edge > 0 && below < 4 && ((x + y) & (below < 2 ? 1 : 3)) == 0 ? ink : behind[x];
+}
+
 static void row(const Pose& p, int y, const uint16_t* frame, uint16_t* out) {
-  if (p.style == Lift) liftRow(p, y, frame, out);
+  if (p.style == Shutter) shutterRow(p, y, frame, out);
+  else if (p.style == Lift) liftRow(p, y, frame, out);
   else if (p.style == Beer) beerRow(p, y, frame, out);
   else doorsRow(p, y, frame, out);
 }
