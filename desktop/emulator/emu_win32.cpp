@@ -23,6 +23,15 @@ constexpr int W=320,H=240,HINT_H=36;
 LARGE_INTEGER qpcFreq,qpcStart;
 HWND window=nullptr;
 std::atomic<const uint16_t*> frame{nullptr};
+// What the window shows: the frame, with anything the firmware lays over it (the doors of
+// the game opening). Refreshed every 16 ms, even while the window is minimized.
+std::atomic<bool(*)(const uint16_t*,uint16_t*)> compose{nullptr};
+std::mutex shownLock;uint16_t shown[W*H];
+void refreshShown(){
+ const uint16_t* f=frame.load();if(!f)return;
+ static uint16_t over[W*H];auto c=compose.load();const bool on=c&&c(f,over);
+ std::lock_guard<std::mutex> g(shownLock);memcpy(shown,on?over:f,sizeof shown);
+}
 std::atomic<bool> panel{false},asleepDeep{false};
 std::atomic<uint16_t> keys{0};
 std::atomic<int32_t> dialPos{0};
@@ -54,7 +63,7 @@ uint16_t keyByName(const std::string& n){
  if(n=="A")return kA;if(n=="B")return kB;if(n=="menu")return kMenu;if(n=="power")return kPower;return 0;
 }
 void saveShot(const std::string& name){
- const uint16_t* f=frame.load();
+ std::lock_guard<std::mutex> lockShown(shownLock);const uint16_t* f=frame.load()?shown:nullptr;
  std::string p=shotDir+name+".bmp";FILE* o=fopen(p.c_str(),"wb");if(!o)return;
  BITMAPFILEHEADER fh{};BITMAPINFOHEADER ih{};
  ih.biSize=sizeof(ih);ih.biWidth=W;ih.biHeight=-H;ih.biPlanes=1;ih.biBitCount=24;ih.biCompression=BI_RGB;
@@ -151,7 +160,7 @@ void render(HWND hwnd,HDC dc){
  HBITMAP bmp=CreateCompatibleBitmap(dc,client.right,client.bottom);
  HGDIOBJ old=SelectObject(mem,bmp);
  HBRUSH back=CreateSolidBrush(RGB(24,24,28));FillRect(mem,&client,back);DeleteObject(back);
- const uint16_t* f=frame.load();
+ std::lock_guard<std::mutex> lockShown(shownLock);const uint16_t* f=frame.load()?shown:nullptr;
  if(f&&panel){
    for(int i=0;i<W*H;i++){const uint16_t c=f[i];
      const uint32_t r=((c>>11)&31)*255/31,g=((c>>5)&63)*255/63,b=(c&31)*255/31;pixels[i]=(r<<16)|(g<<8)|b;}
@@ -178,7 +187,7 @@ void paint(HWND hwnd){PAINTSTRUCT ps;HDC dc=BeginPaint(hwnd,&ps);render(hwnd,dc)
 
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
  switch(msg){
-   case WM_TIMER:InvalidateRect(hwnd,nullptr,FALSE);return 0;
+   case WM_TIMER:refreshShown();InvalidateRect(hwnd,nullptr,FALSE);return 0;
    case WM_PAINT:paint(hwnd);return 0;
    case WM_PRINTCLIENT:render(hwnd,(HDC)wp);return 0;   // screenshots of the window (PrintWindow)
    case WM_ERASEBKGND:return 1;
@@ -208,7 +217,7 @@ uint16_t dialAngle(){return uint16_t(dialPos.load()&4095);}
 uint32_t random32(){std::lock_guard<std::mutex> g(rngLock);return rng();}
 void seed(uint32_t s){std::lock_guard<std::mutex> g(rngLock);rng.seed(s);}
 void startThread(void(*fn)(void*),void* arg){std::thread(fn,arg).detach();}
-void attachFrame(const uint16_t* f){frame=f;}
+void attachFrame(const uint16_t* f,bool(*c)(const uint16_t*,uint16_t*)){compose=c;frame=f;}
 void panelOn(bool on){panel=on;}
 void startAudio(void(*fill)(int16_t*,int)){if(audioFill)return;audioFill=fill;std::thread(audioThread).detach();}
 [[noreturn]] void deepSleep(){

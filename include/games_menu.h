@@ -9,7 +9,7 @@ static constexpr int cardX = 28, cardWidth = 320 - cardX, cardHeight = cardWidth
 static constexpr int cardY = (240 - cardHeight) / 2;
 static constexpr int barX = 4;
 static constexpr int cornerRadius = 12;   // The card's rounded corners.
-static constexpr uint32_t scrollMs = 320, entranceMs = 400, confirmMs = 160;
+static constexpr uint32_t scrollMs = 320, entranceMs = 400, confirmMs = 160, growMs = 260;
 static constexpr uint16_t dim = 0x52AA, bright = 0xF7BE;
 
 static const uint16_t* cover(int selected) {
@@ -191,6 +191,58 @@ static void gamesMenuConfirm(int selected) {
   }
 }
 
+// The common opening of every game: the chosen card grows over the whole screen, then
+// the cover splits into doors that swing open on the game (game_open.h).
+static void gamesMenuOpen(int selected) {
+#ifdef REAL_P4   // The doors are laid on by the P4 display driver.
+  using namespace GamesMenu;
+  uint16_t* full = GameOpen::coverBuffer();
+  if (!full) return;
+  const uint16_t* source = cover(selected);
+  uint16_t row[320];
+  const uint32_t started = millis();
+  while (true) {
+    const uint32_t elapsed = millis() - started;
+    const int k = UiMotion::ease(elapsed, growMs);
+    const int left = cardX * (UiMotion::full - k) / UiMotion::full;
+    const int top = cardY * (UiMotion::full - k) / UiMotion::full;
+    const int width = 320 - left, height = 240 - 2 * top + (cardY * 2 + cardHeight - 240) * (UiMotion::full - k) / UiMotion::full;
+    const int radius = cornerRadius * (UiMotion::full - k) / UiMotion::full;
+    for (int y = 0; y < 240; ++y) {
+      uint16_t* out = k == UiMotion::full ? full + y * 320 : row;
+      const int cy = y - top;
+      if (cy < 0 || cy >= height) {
+        for (int x = 0; x < 320; ++x) out[x] = ILI9341_BLACK;
+      } else {
+        // Rounded corners shrink away as the card fills the screen.
+        int cut = 0;
+        const int edge = cy < radius ? radius - 1 - cy : cy >= height - radius ? cy - (height - radius) : -1;
+        if (edge >= 0) {
+          const float dy = edge + 0.5f;
+          cut = radius - (int)(sqrtf(float(radius * radius) - dy * dy) + 0.5f);
+        }
+        const uint16_t* line = source + (cy * sourceHeight / height) * sourceWidth;
+        for (int x = 0; x < 320; ++x) {
+          const int cx = x - left;
+          out[x] = cx < cut || cx >= width - cut ? ILI9341_BLACK : line[cx * sourceWidth / width];
+        }
+      }
+      tft.drawRGBBitmap(0, y, out, 320, 1);
+    }
+    if (k == UiMotion::full || gamesMenuRequested) break;
+    delay(UiMotion::frameMs);
+  }
+  if (gamesMenuRequested) return;
+  // Let the last grown frame reach the panel first: from here on every band the display
+  // sends counts as drawn by the game.
+  const uint32_t waitFrom = millis();
+  while (tft.pending() && millis() - waitFrom < 80) delay(1);
+  GameOpen::shut(selected == Pour ? GameOpen::Beer : selected == GamesMenu::LiftRush ? GameOpen::Lift : GameOpen::Doors);
+#else
+  (void)selected;
+#endif
+}
+
 static int gamesMenuPick(int selected) {
   // QUIT GAME from the pause menu lands here with the ordinary entrance, not the dive
   // from the lock screen.
@@ -251,6 +303,7 @@ static void runGamesMenu() {
   while (true) {
     selected = gamesMenuPick(selected);
     if (selected < 0) return;
+    gamesMenuOpen(selected);
     gameRunning = true;
     switch (selected) {
       case GamesMenu::Pour: runGame(); break;
@@ -260,6 +313,9 @@ static void runGamesMenu() {
       case GamesMenu::LiftRush: runLiftRush(); break;
     }
     gameRunning = false;
+#ifdef REAL_P4
+    GameOpen::cancel();
+#endif
     // One rule for every game: playing cheers the pet up and tires it a little.
     hmFun = min(100, hmFun + 15);
     hmEnergy = max(0, hmEnergy - 5);

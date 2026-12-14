@@ -11,7 +11,7 @@
 // layout below is given as the distance out from the centre.
 namespace LiftRush {
 // Rush hour (see Game::interval): ramps up over rushMs.
-constexpr uint32_t rushMs=300000;constexpr int rushMax=35, rushFriends=15;
+constexpr uint32_t rushMs=300000;constexpr int rushMax=15, rushFriends=6;
 constexpr int maxFloors=8, startFloors=3, capacity=4, queueMax=5, maxPeople=48;   // queueMax: per hall.
 constexpr int startHearts=3;
 // Levels and difficulties, picked in the game's menu. Levels are places, each with its own
@@ -33,9 +33,9 @@ struct Difficulty {
  uint8_t patience;    // Percent of normal.
 };
 static const Difficulty difficulties[diffCount]={
- {"EASY",  4,140,25,20,1,120},
- {"NORMAL",5,100,45,35,2,100},
- {"HARD",  6, 75,60,50,3, 90}};
+ {"EASY",  4,170,15,15,1,130},
+ {"NORMAL",5,130,30,25,2,110},
+ {"HARD",  6, 90,50,40,3, 95}};
 // The building grows when the player does well: after growEveryMs of play, at least growRun
 // otters delivered since the last growth or tantrum, arriving on average with growPatience
 // of their patience left. Every growth is a level: a new floor (up to maxFloors), a heart
@@ -210,12 +210,14 @@ struct Game {
  // often (and rushFriends more often with friends) after rushMs of play, then it stays so.
  int rush(int top)const{return int(int64_t(age<rushMs?age:rushMs)*top/rushMs);}
  int32_t interval()const{
-  int32_t v=4600-380*(level-1);if(v<1600)v=1600;
-  v=v*(100-rush(rushMax))/100;if(v<1300)v=1300;
+  // A lively start, then a gentle climb: even late in a long shift otters come at most
+  // about twice as often as at the start.
+  int32_t v=4000-220*(level-1);if(v<2500)v=2500;
+  v=v*(100-rush(rushMax))/100;if(v<2200)v=2200;
   return v*difficulties[diff].pace/100;
  }
  int32_t patience(int from,int to)const{
-  int32_t v=27000-1300*(level-1);if(v<13500)v=13500;   // About a fifth less than at first: otters are hastier.
+  int32_t v=27000-700*(level-1);if(v<19000)v=19000;    // Later otters are a little hastier, never frantic.
   v=v*difficulties[diff].patience/100;
   return v+1100*(from>to?from-to:to-from);
  }

@@ -16,7 +16,8 @@ void seed(uint32_t s);
 // A FreeRTOS task becomes a detached thread.
 void startThread(void(*fn)(void*),void* arg);
 // The 320x240 RGB565 frame the window shows, and the panel power (sleep = black).
-void attachFrame(const uint16_t* frame);
+// compose, when given, may lay something over the frame for the window (true = use out).
+void attachFrame(const uint16_t* frame,bool(*compose)(const uint16_t* frame,uint16_t* out)=nullptr);
 void panelOn(bool on);
 // Sound: called by the emulated speaker; fills 16 kHz mono samples.
 void startAudio(void(*fill)(int16_t* out,int count));

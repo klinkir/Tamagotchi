@@ -4,6 +4,8 @@
 #include <esp_heap_caps.h>
 #include <esp_memory_utils.h>
 #include <atomic>
+#include <new>
+#include "game_open.h"
 // GFX drawing stays on the game core; only the I/O worker touches SPI.
 // Every draw marks the 16-row bands it touched; the worker sends only those bands,
 // and within a band only the columns that differ from what the panel already shows.
@@ -17,6 +19,8 @@ private:
   uint16_t *previous=nullptr,*dma=nullptr;
   std::atomic<uint32_t> dirty{(1u<<BANDS)-1};
   int band=0; bool valid[BANDS]={};
+  // The game opening's doors (game_open.h), laid over the frame band by band as it is sent.
+  GameOpen::Pose* doors=nullptr;uint16_t* composed=nullptr;bool composing=false;
   void mark(int y0,int y1){
     if(y1<y0){int t=y0;y0=y1;y1=t;}
     if(y1<0||y0>=H)return;if(y0<0)y0=0;if(y1>=H)y1=H-1;
@@ -48,6 +52,9 @@ public:
     previous=(uint16_t*)heap_caps_calloc(W*H,2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     Serial.printf("Display frame in %s RAM, internal free %u\n",esp_ptr_external_ram(buffer)?"PSRAM":"internal",unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
     if(!buffer||!previous||!dma){Serial.println("Display allocation failed");return;}
+    if(void* m=heap_caps_malloc(sizeof(GameOpen::Pose),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT))doors=new(m)GameOpen::Pose();
+    composed=(uint16_t*)heap_caps_malloc(W*BAND*2,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    GameOpen::available=doors&&composed;
     pinMode(TFT_DC,OUTPUT);pinMode(TFT_RST,OUTPUT);pinMode(TFT_BL,OUTPUT);digitalWrite(TFT_BL,LOW);
     digitalWrite(TFT_RST,LOW);delay(20);digitalWrite(TFT_RST,HIGH);delay(150);
     spi_bus_config_t bus={};bus.mosi_io_num=TFT_MOSI;bus.miso_io_num=-1;bus.sclk_io_num=TFT_SCK;bus.quadwp_io_num=-1;bus.quadhd_io_num=-1;bus.max_transfer_sz=W*BAND*2;
@@ -90,20 +97,35 @@ public:
     if(bottom>=top)mark(top,bottom);
   }
   void drawRGBBitmap(int16_t x,int16_t y,uint16_t* p,int16_t w,int16_t h){drawRGBBitmap(x,y,(const uint16_t*)p,w,h);}
-  bool pending() const {return dirty.load()!=0;}
+  bool pending() const {return dirty.load()!=0||GameOpen::busy();}
   // Called by core 0. Takes the next band marked dirty; true when it sent pixels.
+  // While the game-opening doors are on screen every band is composed and sent in turn.
   bool flushBand(){
     if(!ready)return false;
-    const uint32_t pending=dirty.load();
-    if(!pending)return false;
-    while(!(pending&(1u<<band)))band=(band+1)%BANDS;
-    const int index=band,y=index*BAND;band=(band+1)%BANDS;
-    dirty.fetch_and(~(1u<<index)); // Clear before reading, so a draw from now on marks it again.
+    bool doorsOn=false;
+    if(GameOpen::busy()&&doors&&composed){
+      GameOpen::noteDrawn(dirty.exchange(0));
+      doorsOn=GameOpen::pose(*doors);
+    }
+    if(composing&&!doorsOn)dirty.fetch_or((1u<<BANDS)-1); // Doors gone: send the game's frame.
+    composing=doorsOn;
+    int index;
+    if(doorsOn){index=band;band=(band+1)%BANDS;}
+    else{
+      const uint32_t pending=dirty.load();
+      if(!pending)return false;
+      while(!(pending&(1u<<band)))band=(band+1)%BANDS;
+      index=band;band=(band+1)%BANDS;
+      dirty.fetch_and(~(1u<<index)); // Clear before reading, so a draw from now on marks it again.
+    }
+    const int y=index*BAND;
+    const uint16_t* rows=buffer+y*W;
+    if(doorsOn){for(int j=0;j<BAND;j++)GameOpen::row(*doors,y+j,buffer+(y+j)*W,composed+j*W);rows=composed;}
     // Narrow to the changed columns, comparing two pixels at a time.
     int left=W,right=-1;
     if(!valid[index]){left=0;right=W-1;}
     else for(int j=0;j<BAND;j++){
-      const uint32_t* a=(const uint32_t*)(buffer+(y+j)*W);const uint32_t* b=(const uint32_t*)(previous+(y+j)*W);
+      const uint32_t* a=(const uint32_t*)(rows+j*W);const uint32_t* b=(const uint32_t*)(previous+(y+j)*W);
       int l=0;while(l<W/2&&a[l]==b[l])l++;if(l==W/2)continue;
       int r=W/2-1;while(a[r]==b[r])r--;
       if(2*l<left)left=2*l;if(2*r+1>right)right=2*r+1;
@@ -111,7 +133,7 @@ public:
     if(right<left)return false; // Redrawn with identical pixels: nothing to send.
     const int w=right-left+1;
     for(int j=0;j<BAND;j++){
-      const uint16_t* src=buffer+(y+j)*W+left;uint16_t* old=previous+(y+j)*W+left;uint16_t* out=dma+j*w;
+      const uint16_t* src=rows+j*W+left;uint16_t* old=previous+(y+j)*W+left;uint16_t* out=dma+j*w;
       for(int i=0;i<w;i++){const uint16_t c=src[i];old[i]=c;out[i]=__builtin_bswap16(c);}
     }
     uint8_t xs[]={uint8_t(left>>8),uint8_t(left),uint8_t(right>>8),uint8_t(right)};
