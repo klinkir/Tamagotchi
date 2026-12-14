@@ -13,7 +13,9 @@
 // clock then carries on from the last moment it saved.
 namespace Clock {
 static int64_t offset=0;
-static int32_t since=-1;          // Day the clock was first set: day 1 of "days together".
+// "Days together" counts the days passed since 27 April 2025 up to the clock's date. The
+// start is fixed: a date stored on the console by older firmware is ignored.
+static int32_t since=WallClock::daysFromCivil(2025,4,27);
 static uint32_t savedAt=0;
 inline uint32_t base(){return uint32_t(time(nullptr));}
 inline int64_t now(){return int64_t(base())+offset;}
@@ -34,14 +36,10 @@ static void load(){
    const uint32_t at=p.getUInt("base",0);
    offset=t>=at?p.getLong64("off",offset):p.getLong64("wall",0)-t;
  }
- since=p.getInt("since",-1);
  p.end();
 }
 static void setTo(const WallClock::DateTime& t){
  offset=WallClock::toEpoch(t)-int64_t(base());
- // Day 1 is the first day the clock was set; a date set earlier than that moves it back.
- const int32_t today=WallClock::dayOf(now());
- if(since<0||since>today)since=today;
  save();
 }
 // Every 10 minutes, so a power loss costs at most that much.
@@ -472,43 +470,133 @@ static void runStandby(bool returnAfter){
 
 // ---------------------------------------------------------------- pause menu
 namespace PauseMenu {
-constexpr uint16_t rgb(uint8_t r,uint8_t g,uint8_t b){return uint16_t(((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3));}
-constexpr uint16_t panel=rgb(32,35,41),line=rgb(84,88,98),text=rgb(214,210,200),
-  dim=rgb(112,116,124),select=rgb(58,63,74),accent=rgb(214,182,106);
+// Greys set straight in the panel's 5-6-5 bits: green has one bit more, so a plain
+// rgb() grey turns faintly green. Here green is always twice red, blue a step under:
+// a neutral, slightly warm grey.
+constexpr uint16_t grey(int r5,int b5){return uint16_t((r5<<11)|((r5*2)<<5)|b5);}
+// Soft greyscale: nothing brighter than `light`, so the menu is calm on the eyes.
+constexpr uint16_t base=grey(2,2),light=grey(23,22),selected=grey(17,16),
+  muted=grey(13,12),dark=grey(6,5);
 enum Item{Continue,Volume,Sound,Sleep,Settings,Quit,itemCount};
 // A full-height strip on the right edge, 45% of the screen wide; it slides in from the right.
-constexpr int panelW=144,panelX=320-panelW,titleH=38,rowH=32,slideMs=200;
+constexpr int panelW=144,panelX=320-panelW,titleH=36,rowH=32;
+// Opening: the game fades to grey while the strip slides in; the title rule grows and the
+// rows follow one after another with a small springy overshoot. Closing runs it back.
+constexpr int fadeMs=440,slideMs=390,rowDelayMs=80,rowStepMs=52,rowMs=360,rowShift=48,
+  openMs=rowDelayMs+5*rowStepMs+rowMs,closeMs=360,settled=1<<20;
 inline int rows(bool inGame){return inGame?itemCount:itemCount-1;}
 
-// About 37% brightness: the game stays visible but clearly frozen behind the menu.
+// 0..256 in, 0..256 out with a little overshoot past 256 before settling ("back" easing).
+inline int backOut(int t){
+ const float u=t/256.f-1,c=1.6f;
+ return int(256*(1+(c+1)*u*u*u+c*u*u));
+}
+inline int progress(int elapsed,int start,int span){
+ return elapsed<=start?0:elapsed>=start+span?UiMotion::full:(elapsed-start)*UiMotion::full/span;
+}
+// How far right row i still sits, elapsed ms after the menu began to open.
+inline int rowOffset(int i,int elapsed){
+ return rowShift*(UiMotion::full-backOut(progress(elapsed,rowDelayMs+i*rowStepMs,rowMs)))/UiMotion::full;
+}
+
+// a -> b by t (0..256), per 5-6-5 channel.
+inline void blend(const uint16_t* a,const uint16_t* b,uint16_t* dst,int t){
+ if(t<=0){memcpy(dst,a,320*240*2);return;}
+ if(t>=UiMotion::full){memcpy(dst,b,320*240*2);return;}
+ for(int i=0;i<320*240;++i){
+   const int ca=a[i],cb=b[i];
+   const int r=((ca>>11)*(256-t)+(cb>>11)*t)>>8,g=(((ca>>5)&63)*(256-t)+((cb>>5)&63)*t)>>8,
+     bl=((ca&31)*(256-t)+(cb&31)*t)>>8;
+   dst[i]=uint16_t((r<<11)|(g<<5)|bl);
+ }
+}
+
+// The game behind the menu turns to dim grey, never brighter than `muted`.
 inline void darken(const uint16_t* src,uint16_t* dst){
- for(int i=0;i<320*240;++i){const uint16_t c=src[i];dst[i]=((c>>2)&0x39E7)+((c>>3)&0x18E3);}
+ for(int i=0;i<320*240;++i){
+   const uint16_t c=src[i];
+   const int y=(((c>>11)<<3)*77+(((c>>5)&63)<<2)*150+((c&31)<<3)*29)>>8;
+   const int g=y*7/128;                // 0..13, up to `muted`.
+   dst[i]=grey(g,g);
+ }
+}
+
+// 12x12 one-bit icons, '#' = pixel.
+enum Icon{IconPlay,IconSpeaker,IconNote,IconMoon,IconGear,IconExit,IconCalendar,IconClock,IconBack,IconHeart};
+static const char* const icons[][12]={
+ {"............","...#........","...###......","...#####....","...#######..","...########.",
+  "...########.","...#######..","...#####....","...###......","...#........","............"},
+ {"............","....#.......","...##...#...","..###....#..","####..#...#.","####...#..#.",
+  "####...#..#.","####..#...#.","..###....#..","...##...#...","....#.......","............"},
+ {"............",".....####...",".....#####..",".....##..##.",".....##.....",".....##.....",
+  ".....##.....","..#####.....",".######.....",".######.....","..####......","............"},
+ {"............","...#####....","..###.......",".###........",".##.........",".##.........",
+  ".##.........",".###.....#..","..###...##..","...######...","....####....","............"},
+ {"............",".....##.....","..#.####.#..","..########..","...##..##...",".###....###.",
+  ".###....###.","...##..##...","..########..","..#.####.#..",".....##.....","............"},
+ {"............",".######.....",".#....#.....",".#....#..#..",".#....#..##.",".#..#######.",
+  ".#..#######.",".#....#..##.",".#....#..#..",".#....#.....",".######.....","............"},
+ {"............","..#....#....",".##########.",".##########.",".#........#.",".#.##.##..#.",
+  ".#........#.",".#.##.##..#.",".#........#.",".##########.","............","............"},
+ {"............","...######...","..#......#..",".#...#....#.",".#...#....#.",".#...#....#.",
+  ".#...####.#.",".#........#.",".#........#.","..#......#..","...######...","............"},
+ {"............","............","....#.......","...##.......","..#########.",".##########.",
+  "..#########.","...##.......","....#.......","............","............","............"},
+ {"............","..##...##...",".####.####..",".#########..",".#########..","..#######...",
+  "...#####....","....###.....",".....#......","............","............","............"}};
+
+template<typename D>
+void icon(D& d,int x,int y,Icon id,uint16_t color){
+ for(int r=0;r<12;++r)for(int c=0;c<12;++c)if(icons[id][r][c]=='#')d.drawPixel(x+c,y+r,color);
+}
+
+// Panel fill, a dashed dark border with solid corners, and the title with a short rule.
+template<typename D>
+void frame(D& d,int x,const char* title,int rule=UiMotion::full){
+ d.fillRect(x,0,panelW,240,base);
+ const int l=x+2,r=x+panelW-3,t=2,b=237;
+ for(int i=l;i<=r;i+=5){d.drawFastHLine(i,t,min(3,r-i+1),dark);d.drawFastHLine(i,b,min(3,r-i+1),dark);}
+ for(int i=t;i<=b;i+=5){d.drawFastVLine(l,i,min(3,b-i+1),dark);d.drawFastVLine(r,i,min(3,b-i+1),dark);}
+ for(const int cx:{l,r-4})for(const int cy:{t,b}){d.drawFastHLine(cx,cy,5,muted);}
+ for(const int cx:{l,r})for(const int cy:{t,b-4}){d.drawFastVLine(cx,cy,5,muted);}
+ d.setTextWrap(false);
+ d.setTextSize(2);d.setTextColor(light);
+ d.setCursor(x+10,10);d.print(title);
+ const int w=(int(strlen(title))*12-2)*UiMotion::clamp(rule)/UiMotion::full;
+ if(w>0)d.drawFastHLine(x+10,28,w,light);
+}
+
+// A selectable row: inverted bar when selected, otherwise muted text.
+template<typename D>
+void item(D& d,int x,int y,Icon id,const char* label,bool on){
+ if(on)d.fillRect(x+6,y,panelW-12,20,selected);
+ const uint16_t fg=on?base:muted;
+ icon(d,x+10,y+4,id,fg);
+ d.setTextSize(2);d.setTextColor(fg);
+ d.setCursor(x+26,y+3);d.print(label);
 }
 
 // x = the strip's left edge (320 = fully hidden, panelX = fully open).
 template<typename D>
-void draw(D& d,bool inGame,int selected,int x){
- d.fillRect(x,0,panelW,240,panel);
- d.drawFastVLine(x,0,240,line);
- d.setTextWrap(false);
- d.setTextSize(2);d.setTextColor(text);
- const char* title=inGame?"PAUSED":"MENU";
- d.setCursor(x+(panelW-int(strlen(title))*12)/2,10);d.print(title);
- d.drawFastHLine(x+18,30,panelW-36,accent);
+void draw(D& d,bool inGame,int selectedRow,int left,int elapsed=settled){
+ frame(d,left,inGame?"PAUSED":"MENU",UiMotion::ease(elapsed,slideMs+80));
  static const char* const labels[]={"CONTINUE","VOLUME","SOUND","SLEEP","SETTINGS","QUIT GAME"};
+ static const Icon ids[]={IconPlay,IconSpeaker,IconNote,IconMoon,IconGear,IconExit};
  for(int i=0;i<rows(inGame);++i){
    const int ry=titleH+i*rowH;
-   const bool on=i==selected;
-   if(on){d.fillRect(x+4,ry,panelW-8,rowH-2,select);d.fillRect(x+4,ry+3,3,rowH-8,accent);}
-   d.setTextSize(2);d.setTextColor(on?text:dim);
-   d.setCursor(x+12,ry+3);
-   d.print(i==Continue&&!inGame?"BACK":labels[i]);
+   const bool back=i==Continue&&!inGame;
+   const int x=left+rowOffset(i,elapsed);
+   item(d,x,ry,back?IconBack:ids[i],back?"BACK":labels[i],i==selectedRow);
    if(i==Volume){
      const int level=systemMuted?0:systemVolume/10;
-     for(int s=0;s<10;++s)d.fillRect(x+12+s*12,ry+22,10,5,s<level?(on?accent:text):line);
+     for(int s=0;s<10;++s)d.fillRect(x+26+s*9,ry+23,7,4,s<level?light:dark);
    }else if(i==Sound){
-     d.setTextSize(1);d.setTextColor(on?accent:dim);
-     d.setCursor(x+12,ry+21);d.print(systemMuted?"OFF":"ON");
+     d.setTextSize(1);
+     const int y=ry+22;
+     d.setTextColor(systemMuted?muted:light);d.setCursor(x+26,y);d.print("ON");
+     d.setTextColor(muted);d.setCursor(x+44,y);d.print("/");
+     d.setTextColor(systemMuted?light:muted);d.setCursor(x+56,y);d.print("OFF");
+     if(systemMuted)d.drawFastHLine(x+56,y+9,17,light);else d.drawFastHLine(x+26,y+9,11,light);
    }
  }
 }
@@ -527,51 +615,70 @@ struct SettingsView{
 constexpr int dateFields[3][2]={{0,2},{3,2},{6,4}},timeFields[2][2]={{0,2},{3,2}};
 inline int fieldCount(int row){return row==SetDate?3:2;}
 
+// The value; while editing, the active field sits in a grey box with arrows above and below.
 template<typename D>
-void fieldText(D& d,int x,int y,const char* s,int row,int field,bool on,bool editing){
+void fieldText(D& d,int x,int y,const char* s,int row,int field,uint16_t color,bool editing){
  const int (*f)[2]=row==SetDate?dateFields:timeFields;
+ const int fx=x+f[field][0]*12,fw=f[field][1]*12;
+ if(editing){
+   d.fillRect(fx-2,y-2,fw+2,19,selected);
+   const int cx=fx+fw/2-1;
+   for(int k=0;k<3;++k){d.drawFastHLine(cx-k,y-6+k,2*k+1,light);d.drawFastHLine(cx-k,y+22-k,2*k+1,light);}
+ }
+ d.setTextSize(2);
  for(int i=0;s[i];++i){
    const bool inField=editing&&i>=f[field][0]&&i<f[field][0]+f[field][1];
-   d.setTextColor(inField?accent:on?text:dim);
+   d.setTextColor(inField?base:color);
    d.setCursor(x+i*12,y);d.print(s[i]);
  }
- if(editing)d.fillRect(x+f[field][0]*12,y+17,f[field][1]*12-2,2,accent);
 }
 
 template<typename D>
 void drawSettings(D& d,const SettingsView& v,int x){
- d.fillRect(x,0,panelW,240,panel);
- d.drawFastVLine(x,0,240,line);
- d.setTextWrap(false);
- d.setTextSize(2);d.setTextColor(text);
- d.setCursor(x+(panelW-8*12)/2,10);d.print("SETTINGS");
- d.drawFastHLine(x+18,30,panelW-36,accent);
- static const char* const labels[]={"DATE","TIME"};
+ frame(d,x,"SETTINGS");
  char buf[24];
- for(int i=0;i<setRows;++i){
-   const int ry=i==SetBack?128:40+i*44,h=i==SetBack?26:42;
-   const bool on=i==v.selected;
-   if(on){d.fillRect(x+4,ry,panelW-8,h,select);d.fillRect(x+4,ry+3,3,h-6,accent);}
-   if(i==SetBack){d.setTextSize(2);d.setTextColor(on?text:dim);d.setCursor(x+12,ry+5);d.print("BACK");continue;}
-   d.setTextSize(1);d.setTextColor(dim);d.setCursor(x+12,ry+5);d.print(labels[i]);
+ for(int i=SetDate;i<=SetTime;++i){
+   const int ry=titleH+i*44;
+   const bool on=i==v.selected&&v.editing<0;
+   if(on)d.fillRect(x+6,ry,panelW-12,40,selected);
+   const uint16_t label=on?base:muted,value=on?base:light;
+   icon(d,x+10,ry+3,i==SetDate?IconCalendar:IconClock,label);
+   d.setTextSize(1);d.setTextColor(label);d.setCursor(x+26,ry+5);d.print(i==SetDate?"DATE":"TIME");
    if(i==SetDate)snprintf(buf,sizeof(buf),"%02u.%02u.%04d",v.shown.day,v.shown.month,v.shown.year);
    else snprintf(buf,sizeof(buf),"%02u:%02u",v.shown.hour,v.shown.minute);
-   d.setTextSize(2);
-   fieldText(d,x+12,ry+18,buf,i,v.field,on,v.editing==i);
+   fieldText(d,x+11,ry+20,buf,i,v.field,value,v.editing==i);
  }
- d.drawFastHLine(x+12,162,panelW-24,line);
+ item(d,x,titleH+2*44+4,IconBack,"BACK",v.selected==SetBack&&v.editing<0);
+ for(int i=x+10;i<x+panelW-10;i+=5)d.drawFastHLine(i,158,3,dark);
  d.setTextSize(1);
  if(v.editing>=0){
    static const char* const hint[]={"UP/DOWN: CHANGE","< >: NEXT FIELD","A: SAVE","B: CANCEL"};
-   for(int i=0;i<4;++i){d.setTextColor(dim);d.setCursor(x+12,172+i*14);d.print(hint[i]);}
+   for(int i=0;i<4;++i){d.setTextColor(muted);d.setCursor(x+10,168+i*14);d.print(hint[i]);}
    return;
  }
- d.setTextColor(dim);d.setCursor(x+12,170);d.print("DAYS TOGETHER");
+ d.setTextColor(light);d.setCursor(x+10,168);d.print("DAYS TOGETHER");
  snprintf(buf,sizeof(buf),"%u",v.days);
- d.setTextSize(3);d.setTextColor(accent);d.setCursor(x+12,184);d.print(buf);
- d.setTextSize(1);d.setTextColor(dim);d.setCursor(x+12,214);
+ d.setTextSize(2);d.setTextColor(light);d.setCursor(x+10,182);d.print(buf);
+ icon(d,x+10+int(strlen(buf))*12+4,184,IconHeart,light);
+ d.setTextSize(1);d.setTextColor(muted);d.setCursor(x+10,206);
  if(v.since<0)d.print("SET THE DATE");
  else{int y;unsigned m,dd;WallClock::civilFromDays(v.since,y,m,dd);snprintf(buf,sizeof(buf),"SINCE %02u.%02u.%04d",dd,m,y);d.print(buf);}
+}
+
+// One frame of the opening (elapsed ms since MENU) into dst; true once it has settled.
+template<typename D>
+bool composeOpen(D& view,const uint16_t* under,const uint16_t* shade,bool inGame,int sel,int elapsed){
+ blend(under,shade,view.getBuffer(),UiMotion::ease(elapsed,fadeMs));
+ draw(view,inGame,sel,320-panelW*UiMotion::ease(elapsed,slideMs)/UiMotion::full,elapsed);
+ return elapsed>=openMs&&elapsed>=fadeMs;
+}
+// One frame of the closing: the strip speeds up to the right, the game gets its color back.
+template<typename D>
+bool composeClose(D& view,const uint16_t* under,const uint16_t* shade,bool inGame,int sel,int elapsed){
+ const int t=progress(elapsed,0,closeMs);
+ blend(under,shade,view.getBuffer(),UiMotion::full-UiMotion::ease(elapsed,closeMs));
+ draw(view,inGame,sel,panelX+panelW*t/UiMotion::full*t/UiMotion::full);
+ return elapsed>=closeMs;
 }
 
 // One step of an edited field; the day is kept inside the month.
@@ -669,11 +776,11 @@ static SysAction pauseMenu(const uint16_t* under){
    draw(view,inGame,selected,x);
    tft.drawRGBBitmap(0,0,view.getBuffer(),320,240);
  };
- // Slide in.
+ // Open: fade, slide, rows one by one. Keys pressed meanwhile wait in the queue.
  while(true){
-   const int p=UiMotion::ease(millis()-opened,slideMs);
-   show(320-panelW*p/UiMotion::full);
-   if(p==UiMotion::full)break;
+   const bool done=composeOpen(view,under,shade.getBuffer(),inGame,selected,int(millis()-opened));
+   tft.drawRGBBitmap(0,0,view.getBuffer(),320,240);
+   if(done)break;
    delay(UiMotion::frameMs);
  }
  SysAction result=SysAction::Close;
@@ -715,6 +822,17 @@ static SysAction pauseMenu(const uint16_t* under){
    if(now-inputAt>=menuIdleMs){result=SysAction::Sleep;break;}
    if(repaint){show(panelX);repaint=false;}
    delay(8);
+ }
+ // Back to the game: the strip leaves and the colors return (systemSession then puts
+ // the untouched frame back).
+ if(result==SysAction::Close){
+   const uint32_t closing=millis();
+   while(true){
+     const bool done=composeClose(view,under,shade.getBuffer(),inGame,selected,int(millis()-closing));
+     tft.drawRGBBitmap(0,0,view.getBuffer(),320,240);
+     if(done)break;
+     delay(UiMotion::frameMs);
+   }
  }
  Preferences p;if(p.begin("system",false)){p.putUChar("volume",systemVolume);p.putBool("mute",systemMuted);p.end();}
  return result;

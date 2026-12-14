@@ -12,3 +12,13 @@ desktop/robots/build/
 
 # console emulator build (exe, zip, objects)
 desktop/emulator/build/
+
+# Night Visitors PC build output
+desktop/night/build/
+
+# Console emulator build output (exe, objects, saves, log, screenshots)
+desktop/console/build/
+
+# Scratch previews and debug frames in the repo root
+/*.mp4
+/*.pbm

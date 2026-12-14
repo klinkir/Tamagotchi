@@ -13,8 +13,10 @@ constexpr uint32_t sweepCleanAge=1200;
 constexpr uint32_t paymentContactAge=1820;
 constexpr uint32_t hallDuration=3450;
 constexpr uint32_t sighDuration=1900;      // The doorkeeper's heavy sigh before he clears up.
+constexpr uint32_t sadSighDuration=3900;   // Longer when the guest left without paying.
+constexpr uint32_t sadKnockAge=500;        // Unpaid: no calm brow-wipe, the next guest knocks at once.
 constexpr uint32_t sighSkipAge=500;
-constexpr uint32_t restKnockAge=1150;      // Wiping his brow, he hears the next guest knock.
+constexpr uint32_t restKnockAge=1800;      // Wiping his brow (slowly), he hears the next guest knock.
 // The accountant pushes a calculator into the window instead of being checked against the rule.
 constexpr uint8_t accountantTurn=3;          // Fourth guest of every shift.
 constexpr uint32_t calculatorPushDuration=700;
@@ -37,6 +39,7 @@ constexpr uint8_t mimePartialClose=15;     // How far the cover must come back d
 // After the sixth guest of a shift a report sums it up. Three mistakes earn a reprimand and a fine.
 constexpr uint8_t reprimandMistakes=3;
 constexpr int reprimandFine=3;
+constexpr uint32_t reportStampAge=1250;     // The stamp comes down on the sheet.
 constexpr uint32_t reportReadyAge=1500;     // The report finishes filling in; A goes on from here.
 constexpr uint32_t reportDuration=12000;    // Goes on by itself after this.
 // The calculator's keys, row by row on its 4x4 grid: a wide 0 along the bottom, a tall = on the right.
@@ -93,6 +96,7 @@ struct Visit {
  // The running shift, and the report of the shift that just ended.
  uint8_t shiftRight=0, shiftWrong=0, shiftEarned=0;
  uint8_t reportRight=0, reportWrong=0, reportEarned=0, reportFine=0, reportShift=0;
+ uint16_t shifts=0;                          // Shifts worked so far: the report's number.
  bool accountant()const{return inShift==accountantTurn&&!angry&&!special;}
  int answer()const{return minus?sumA-sumB:sumA+sumB;}
  // The sum depends only on saved progress, so a reloaded game shows the same one.
@@ -150,7 +154,7 @@ struct Visit {
    }
    id=(id+7)%25;
    const bool shiftOver=++inShift==6;
-   if(shiftOver){inShift=0;reportShift=shift;shift=(shift+1)%6;}
+   if(shiftOver){inShift=0;reportShift=shift;shift=(shift+1)%6;++shifts;}
    atDoor();
    problem();
    if(shiftOver){report();return;}
@@ -258,6 +262,10 @@ struct Visit {
    paid=true;
    if(correct&&served){money+=payment();shiftEarned+=payment();}
  }
+ // The sigh after an unpaid visit is the slow, sad one.
+ bool unpaid()const{return !(correct&&served);}
+ uint32_t sighLength()const{return unpaid()?sadSighDuration:sighDuration;}
+ uint32_t knockAge()const{return unpaid()?sadKnockAge:restKnockAge;}
  int payment()const{return (wasClean?2:1)+(accountant()?1:0);}
  void update(uint32_t dt,bool skip=false){
    age+=dt;
@@ -271,7 +279,7 @@ struct Visit {
     case Refused: if(age>=(answered?accountantLeaveDuration:650)||skip)next();break;
     case Entry: if(age>=entryDuration||skip)enter(Choose);break;
     case Eating: if(age>=eatingDuration){dirty=true;enter(Hall);}break;
-    case Sigh: if(age>=sighDuration||(skip&&age>=sighSkipAge)){tipX=tipRestX;tipY=tipRestY;enter(Clear);}break;
+    case Sigh: if(age>=sighLength()||(skip&&age>=sighSkipAge)){tipX=tipRestX;tipY=tipRestY;enter(Clear);}break;
     case Clear:
       if(carrying==255)break;
       if((carryAge+=dt)>=carryDuration){
@@ -289,7 +297,7 @@ struct Visit {
       if(age>=paymentContactAge||skip)pay();
       if(age>=hallDuration||skip){++visits;enter(Sigh);}
       break;
-    case Rest: if(skip&&age>=restKnockAge)next();break;   // Waits for A once the knock is heard.
+    case Rest: if(skip&&age>=knockAge())next();break;   // Waits for A once the knock is heard.
     case Report: if(age>=reportDuration||(skip&&age>=reportReadyAge))enter(Door);break;
     default:break;
    }

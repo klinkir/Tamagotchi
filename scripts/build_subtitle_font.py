@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 root = Path(__file__).resolve().parents[1]
 FONT = 'C:/Windows/Fonts/tahomabd.ttf'
 SIZE = 11
-chars = (' !"\'(),-.:;?«»…—0123456789' +
+chars = (' !"\'(),-.:;?«»…—0123456789/+' +
          'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя' +
          'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz')
 font = ImageFont.truetype(FONT, SIZE)

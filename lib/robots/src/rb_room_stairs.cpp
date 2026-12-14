@@ -107,11 +107,7 @@ public:
       cpFar = true;
       g->checkpoint(428, LOWER);
     }
-    if (b.x >= 611) {
-      g->setFlag(F_DONE);
-      g->writeSave();
-      g->goRoom(4);   // end of the chapter build
-    }
+    if (b.x >= 611) g->goRoom(4);
   }
 
   float startled = -1;

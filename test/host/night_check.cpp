@@ -332,7 +332,12 @@ int main(){
   // The tentacle clears the plates one by one; the brush follows the last one.
   Visit t;t.phase=Choose;t.serve();t.update(eatingDuration);assert(t.phase==Hall);
   t.update(hallDuration);assert(t.phase==Sigh);
-  t.update(sighDuration);assert(t.phase==Clear&&t.plates==7);
+  // Nobody paid here, so it is the long, sad sigh; a paying guest gets the short one.
+  assert(t.unpaid()&&t.sighLength()==sadSighDuration);
+  {Visit p=t;p.correct=true;assert(!p.unpaid()&&p.sighLength()==sighDuration);
+   p.update(sighDuration);assert(p.phase==Clear);}
+  t.update(sighDuration);assert(t.phase==Sigh);
+  t.update(sadSighDuration-sighDuration);assert(t.phase==Clear&&t.plates==7);
   std::set<int> spots;for(int i=0;i<dishCount;++i)spots.insert(t.spot(i).x*1000+t.spot(i).y);
   assert(int(spots.size())==dishCount);
   assert(!t.grab());                                   // Resting under the table edge.

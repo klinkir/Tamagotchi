@@ -61,30 +61,40 @@ static int cornerInset(int y) {
   return 0;
 }
 
+// Whole cards scroll, rounded corners and all: the outgoing card leaves the screen and the
+// next one follows a small gap behind it. direction 1 moves the cards up.
+static constexpr int cardGap = 14;
+static constexpr int cardPitch = cardHeight + cardGap;
+
 template <typename Display>
 static void drawScroll(Display& display, int from, int to, int direction, int progress) {
   const uint16_t* outgoing = cover(from);
   const uint16_t* incoming = cover(to);
-  const int offset = cardHeight * progress / UiMotion::full;
+  const int offset = cardPitch * progress / UiMotion::full;
+  const int outTop = cardY - direction * offset;
+  const int inTop = outTop + direction * cardPitch;
   uint16_t strip[cardWidth * 4];
   uint16_t columns[cardWidth];
   for (int x = 0; x < cardWidth; ++x) columns[x] = x * sourceWidth / cardWidth;
-  for (int y = 0; y < cardHeight; y += 4) {
-    const int rows = min(4, cardHeight - y);
+  for (int y = 0; y < 240; y += 4) {
+    const int rows = min(4, 240 - y);
     for (int row = 0; row < rows; ++row) {
-      int sourceY = y + row + direction * offset;
-      const uint16_t* source = outgoing;
-      if (sourceY < 0 || sourceY >= cardHeight) {
-        source = incoming;
-        sourceY = (sourceY + cardHeight) % cardHeight;
-      }
-      const uint16_t* pixels = source + (sourceY * sourceHeight / cardHeight) * sourceWidth;
+      const int screenY = y + row;
       uint16_t* target = strip + row * cardWidth;
+      const uint16_t* source = nullptr;
+      int cardRow = screenY - outTop;
+      if (cardRow >= 0 && cardRow < cardHeight) source = outgoing;
+      else if ((cardRow = screenY - inTop) >= 0 && cardRow < cardHeight) source = incoming;
+      if (!source) {
+        for (int x = 0; x < cardWidth; ++x) target[x] = ILI9341_BLACK;
+        continue;
+      }
+      const uint16_t* pixels = source + (cardRow * sourceHeight / cardHeight) * sourceWidth;
       for (int x = 0; x < cardWidth; ++x) target[x] = pixels[columns[x]];
-      const int cut = cornerInset(y + row);
+      const int cut = cornerInset(cardRow);
       for (int x = 0; x < cut; ++x) target[x] = target[cardWidth - 1 - x] = ILI9341_BLACK;
     }
-    display.drawRGBBitmap(cardX, cardY + y, strip, cardWidth, rows);
+    display.drawRGBBitmap(cardX, y, strip, cardWidth, rows);
   }
   for (int i = 0; i < count; ++i) {
     const int weight = i == from ? UiMotion::full - progress : i == to ? progress : 0;
@@ -97,6 +107,7 @@ static void drawCard(Display& display, int selected) {
   display.fillScreen(ILI9341_BLACK);
   drawScroll(display, selected, selected, 1, 0);
 }
+
 static constexpr uint32_t diveMs = 760;
 
 // Sample the unlocked framebuffer directly so the face and lettering stay pixel aligned.

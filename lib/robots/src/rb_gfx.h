@@ -33,6 +33,7 @@ public:
   void lightRect(int x0, int y0, int x1, int y1, float amount);
   float fade = 1.0f;                  // whole picture incl. emissive pixels (transitions)
 
+  void tintSpan(int x0,int x1,int y,int tint);
   void resolve(uint16_t* fb) const;   // RGB565, row-major 320x240
 
   uint8_t darker(uint8_t i, int steps) const { return steps <= 0 ? i : dark[steps > 2 ? 2 : steps][i]; }
@@ -40,6 +41,7 @@ public:
   const Pack* pack = nullptr;
 
 private:
+  uint8_t lens[3][256];
   uint8_t idx[W * H];
   uint8_t em[W * H / 8];
   int16_t lm[LH][LW];

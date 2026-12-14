@@ -25,9 +25,11 @@ bool Game::init(Platform& p, const char* packPath) {
   rooms[1] = makeCounterweights();
   rooms[2] = makeLift();
   rooms[3] = makeStairs();
+  rooms[4] = makePatrol();
+  rooms[5] = makeTram();
   for (Room* r : rooms) r->g = this;
   SaveData s;
-  if (p.saveRead(&s, sizeof s) && s.magic == SaveData().magic && s.room < 4 && !(s.flags & F_DONE)) {
+  if (p.saveRead(&s, sizeof s) && s.magic == SaveData().magic && s.room < ROOM_COUNT && !(s.flags & F_DONE)) {
     save = s;
     enterRoom(save.room, true);
   } else {
@@ -37,6 +39,8 @@ bool Game::init(Platform& p, const char* packPath) {
 }
 
 void Game::newGame() {
+  paused=false; audio.pause(false);
+  pending=P_NONE; fadeDir=0; fadeT=endT=0;
   save = SaveData();
   writeSave();
   audio.stopAll();
@@ -44,7 +48,10 @@ void Game::newGame() {
 }
 
 void Game::debugRoom(int i) {
-  if (i < 0 || i > 3) return;
+  if (i < 0 || i >= ROOM_COUNT) return;
+  fadeDir=0; fadeT=endT=0; pending=P_NONE;
+  paused=false; audio.pause(false);
+  if(i==4) save.flags &= ~(F_ISLAND|F_TICKET|F_MOTH|F_RESCUE|F_DONE);
   if (i >= 1) save.flags |= F_STREET;
   save.room = (uint8_t)i;
   save.x = save.y = -1;
@@ -88,7 +95,7 @@ void Game::goRoom(int r) {
   char line[96];
   snprintf(line, sizeof line, "leave,%s,%.1f", rooms[cur]->name(), roomTime);
   plat->log(line);
-  pending = r >= 4 ? P_END : P_ROOM;
+  pending = r >= ROOM_COUNT ? P_END : P_ROOM;
   pendingRoom = r;
   fadeDir = 1;
 }
@@ -101,6 +108,7 @@ void Game::respawn() {
 }
 
 void Game::respawnNow() {
+  if(pending!=P_NONE) return;
   audio.stopAll();
   enterRoom(cur, true);
 }
@@ -163,8 +171,8 @@ void Game::step(const Buttons& b) {
         if (endT > 3.5f) {
           endT = 0;
           pending = P_NONE;
-          fadeDir = -1;
           newGame();
+          fadeT=1; fadeDir=-1;
         }
         return;
       }
@@ -267,7 +275,7 @@ static void mote(uint16_t* fb, float x, float y, float amount) {
 }
 
 void Game::drawAir(uint16_t* fb) const {
-  if (cur == 0 || cur == 3 || gfx->fade <= 0) return;
+  if (cur == 0 || cur >= 3 || gfx->fade <= 0) return;
   Rng seed;
   seed.s += cur;
   float t = roomTime, light = gfx->fade;

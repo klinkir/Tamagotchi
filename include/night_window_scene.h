@@ -122,7 +122,13 @@ struct State {
  struct Dot { int16_t x,y; bool light; } dots[24];
  int dotCount=0;
  void dot(int x,int y,bool light){if(dotCount<24)dots[dotCount++]={int16_t(x),int16_t(y),light};}
+ // A car going by out of sight: its headlights sweep along the street, a lit band.
+ bool sweep=false;float sweepX=0;
+ // Someone walking past on the far pavement, now and then.
+ bool walker=false;float walkerX=0;int8_t walkerDir=1;float walkerStep=0;uint8_t walkerKind=0;
 };
+constexpr int sweepWidth=110;             // The headlights' band, street pixels.
+constexpr int walkerFeet=306,walkerFrom=-30,walkerTo=510;
 
 static void at(State& s,uint32_t t){
  // Every window keeps its own slow clock; at each tick it is mostly lit, sometimes dark.
@@ -171,37 +177,109 @@ static void at(State& s,uint32_t t){
   s.dot(x+2*dir,ratY-2,false);                                // Ear.
   for(int k=4;k<=6;++k)s.dot(x-k*dir,ratY+(k==6&&step?-1:0),false); // Tail.
  }
+ // Headlights: about every quarter minute a car passes the end of the street.
+ const uint32_t carSlot=t/13000,carAt=t%13000;
+ if(hash(21,carSlot)%3!=0&&carAt<1700){
+  const bool back=hash(22,carSlot)&1;
+  const float f=carAt/1700.0f;
+  s.sweep=true;s.sweepX=back?560-f*720:-160+f*720;
+ }
+ // A passer-by: unhurried, crossing the whole street in about eleven seconds.
+ const uint32_t walkSlot=t/19000,walkAt=t%19000;
+ if(hash(31,walkSlot)%4!=0&&walkAt<11000){
+  const bool back=hash(32,walkSlot)&1;
+  const float f=walkAt/11000.0f;
+  s.walker=true;s.walkerDir=back?-1:1;
+  s.walkerX=back?walkerTo-f*(walkerTo-walkerFrom):walkerFrom+f*(walkerTo-walkerFrom);
+  s.walkerStep=walkAt*.0055f;
+  s.walkerKind=hash(33,walkSlot)%3;
+ }
+}
+
+// The passer-by, in street pixels: a dark figure with a thin lit edge so it reads against
+// both the dark wall and the lit door. kind 0 a hat, 1 bare head, 2 an umbrella.
+static bool walkerPixel(const State& s,int x,int y,bool& light){
+ const float dx=x-s.walkerX;
+ if(dx<-26||dx>26)return false;
+ const float stride=sinf(s.walkerStep*6.2832f);
+ const int bob=int(lroundf(fabsf(stride)*2));
+ const int feet=walkerFeet,hip=feet-30-bob,shoulder=hip-34,head=shoulder-9;
+ const auto inside=[&](float px,float py)->bool{
+  // Legs: two swinging strokes from the hip.
+  for(const float side:{-1.0f,1.0f}){
+   const float swing=side*stride*9,t=(py-hip)/float(feet-hip);
+   if(t>=0&&t<=1&&fabsf(px-swing*t)<=3)return true;
+  }
+  // The coat: wider at the hem.
+  if(py>=shoulder&&py<hip+6){const float half=8+(py-shoulder)*.12f;if(fabsf(px)<=half)return true;}
+  // Arms swing opposite the legs.
+  for(const float side:{-1.0f,1.0f}){
+   const float t=(py-shoulder-2)/30.0f;
+   if(t>=0&&t<=1&&fabsf(px-side*(9+t*2)+side*stride*6*t)<=2)return true;
+  }
+  // Head.
+  if((px)*(px)+(py-head)*(py-head)<=7*7)return true;
+  if(s.walkerKind==0&&py>=head-10&&py<=head-4&&fabsf(px)<=(py>=head-6?11:6))return true;   // Hat.
+  if(s.walkerKind==2){
+   // An umbrella held over the head.
+   const float top=head-30;
+   if(py>=top&&py<=top+12&&(px*px)/(26.0f*26)+((py-top-12)*(py-top-12))/(12.0f*12)<=1)return true;
+   if(fabsf(px-s.walkerDir*1)<=1&&py>top+12&&py<shoulder)return true;
+  }
+  return false;
+ };
+ if(!inside(dx,y))return false;
+ // A one-pixel rim on the side the door lamp lights.
+ light=!inside(dx-2,y);
+ return true;
 }
 }
 
 // The street outside is a bigger picture than the screen (NightStreet::margin to spare on
 // every side), so even the furthest look round the window stays inside it.
+// The street's four tones as dither levels out of 16: dimmer than the picture, so it reads
+// as a street at night and the pale guest stands out in front of it.
+static constexpr uint8_t streetTone[4]={0,1,4,7};
+
 static void street(GFXcanvas1& c,Box hole,const Projection& p,uint32_t now){
+ static constexpr uint8_t bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+ constexpr int S=NightStreet::scale;
  StreetLife::State life;
  StreetLife::at(life,now);
  const int left=max(0,hole.l),right=min(screenWidth,hole.r);
+ // Fine picture pixel for each screen column (the picture has S pixels to a world pixel).
  uint16_t xMap[screenWidth];
  for(int x=left;x<right;++x)
-  xMap[x]=constrain(int(floorf(p.originX+(x+.5f)/p.scale))+NightStreet::margin,0,NightStreet::width-1);
+  xMap[x]=constrain(int(floorf((p.originX+(x+.5f)/p.scale+NightStreet::margin)*S)),0,NightStreet::width-1);
  for(int y=max(0,hole.t);y<min(screenHeight,hole.b);++y){
   auto* row=c.getBuffer()+y*rowBytes;
-  const int sy=constrain(int(floorf(p.originY+(y+.5f)/p.scale))+NightStreet::margin,0,NightStreet::height-1);
+  const int fy=constrain(int(floorf((p.originY+(y+.5f)/p.scale+NightStreet::margin)*S)),0,NightStreet::height-1);
+  const int sy=fy/S;   // The same row in the street-life coordinates.
+  const uint8_t* source=NightStreet::levels+fy*NightStreet::rowBytes;
+  const uint8_t* threshold=bayer[y&3];
   // The windows and the lamp this row crosses, to switch off or flicker.
   int8_t near[StreetLife::windowCount+1];int nearCount=0;
   for(int i=0;i<StreetLife::windowCount;++i)
    if(sy>=StreetLife::windows[i].y&&sy<StreetLife::windows[i].y+StreetLife::windows[i].h)near[nearCount++]=int8_t(i);
   const bool lampRow=!life.lampOn&&sy>=StreetLife::doorLamp.y&&sy<StreetLife::doorLamp.y+StreetLife::doorLamp.h;
-  // Sparse, world-anchored highlights keep the street behind the face in the one-bit palette.
   for(int x=left;x<right;++x){
-   const int sx=xMap[x];
-   bool light=((sx+2*(sy&1))&3)==0&&pixelBit(NightStreet::bits,NightStreet::rowBytes,sx,sy);
+   const int fx=xMap[x],sx=fx/S;
+   int tone=(source[fx>>2]>>(6-2*(fx&3)))&3;
+   if(life.sweep){
+    // The headlights brighten the street a tone, two in the middle of the beam.
+    const float d=fabsf(sx-life.sweepX);
+    if(d<StreetLife::sweepWidth/2)tone=min(3,tone+(d<StreetLife::sweepWidth/6?2:1));
+   }
+   bool light=threshold[x&3]<streetTone[tone];
    for(int k=0;k<nearCount;++k){
     const auto& w=StreetLife::windows[near[k]];
     if(sx<w.x||sx>=w.x+w.w)continue;
     if(!life.windowOn[near[k]])light=false;
-    else if(near[k]==StreetLife::tvWindow&&life.tvBright)light=((sx+sy)&1)==0;
+    else if(near[k]==StreetLife::tvWindow&&life.tvBright)light=tone>=2&&((x+y)&1)==0;
    }
    if(lampRow&&StreetLife::doorLamp.has(sx,sy))light=false;
+   bool rim;
+   if(life.walker&&StreetLife::walkerPixel(life,sx,sy,rim))light=rim;
    writeBit(row,x,light);
   }
  }
@@ -830,29 +908,176 @@ static void lampMoth(GFXcanvas1& c,const Projection& p,uint32_t t){
  else{put(x-1,y-1);put(x+1,y-1);}
 }
 
+// ---- The close view (B at the window) --------------------------------------------------
+// The doorkeeper simply comes up to the window: the same wall, nearer, until the opening
+// fills nearly the whole screen, with a strip of wall round it. The hatch is then seen
+// as on this side, hinged along the top, with the shift's rule painted on it; opened, it
+// hangs overhead and shows as a dark band along the top.
+// close: 0 the usual view, 1 the close view; in between the camera moves in.
+constexpr float closeScale=2.0f;
+// Up against the opening the eye takes in more of the street: the guest is a little bigger
+// than in the usual view, but the opening is much bigger, so the face fits in it whole.
+constexpr float closeOutsideScale=1.4f,closeOutsideY=33;  // Screen row of the street's row 110.
+constexpr int closeTop=10;                                 // The opening's top edge, close up.
+constexpr float openingX=(opening.l+opening.r)/2.0f,openingY=(opening.t+opening.b)/2.0f;
+// Screen row the opening's middle sits on in the close view.
+constexpr float closeMiddle=closeTop+(openingY-opening.t)*closeScale;
+
+static Projection centered(float scale,float worldX,float worldY,float screenX,float screenY){
+ return {scale,worldX-screenX/scale,worldY-screenY/scale};
+}
+static float mix(float a,float b,float k){return a+(b-a)*k;}
+
+static Projection nearProjection(float zoom,float lookX,float lookY,float close){
+ if(close<=0)return frameProjection(zoom,lookX,lookY);
+ // Close up the frame stays put; only a glance sideways shifts it a little.
+ return centered(mix(1+.36f*zoom,closeScale*(1+.05f*zoom),close),
+                 mix(160+lookX*21,openingX+lookX*8,close),mix(110+lookY*12,openingY,close),
+                 160,mix(110,closeMiddle,close));
+}
+static Projection farProjection(float zoom,float lookX,float lookY,float close){
+ if(close<=0)return outsideProjection(zoom,lookX,lookY);
+ const float reachY=lookY*(lookY>0?outsideReachDown:outsideReachUp);
+ // The street and the guest stay where they are; the guest's eyes come up into the opening.
+ const float scale=closeOutsideScale*(1+.05f*zoom);
+ return centered(mix(1+outsideZoom*zoom,scale,close),160+lookX*outsideReachX,110+reachY,
+                 160,mix(110,closeOutsideY,close));
+}
+// The street is well behind the guest: smaller than he is, and it slides less when the
+// doorkeeper looks round (parallax), so the guest stands in front of it, not on it.
+constexpr float streetDepth=.72f,streetParallax=.45f;
+static Projection streetProjection(float zoom,float lookX,float lookY,float close){
+ const Projection guest=farProjection(zoom,lookX,lookY,close);
+ const float reachY=lookY*(lookY>0?outsideReachDown:outsideReachUp);
+ return centered(guest.scale*streetDepth,160+lookX*outsideReachX*streetParallax,110+reachY*streetParallax,
+                 160,mix(110,closeOutsideY,close));
+}
+
+// The hatch's face as the player sees it closed: painted steel with the shift's rule in a ring.
+static GFXcanvas1* hatchFace(const Night::Visit& v,int w,int h){
+ static GFXcanvas1* face=nullptr;
+ static int drawnW=0,drawnH=0,drawnShift=-1;
+ if(!face){face=new GFXcanvas1(screenWidth,screenHeight);if(!face->getBuffer())return nullptr;}
+ if(drawnW==w&&drawnH==h&&drawnShift==v.shift)return face;
+ drawnW=w;drawnH=h;drawnShift=v.shift;
+ face->fillScreen(1);
+ // Worn edges: a little shade along the rim.
+ for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+  const int edge=min(min(x,w-1-x),min(y,h-1-y));
+  if(edge<6&&dither(x,y,edge<2?6:edge<4?3:1))face->drawPixel(x,y,0);
+ }
+ // A painted frame, a little crooked, like the one in the picture.
+ const int fx=w/6,fy=h/5,fw=w-2*fx,fh=h-2*fy;
+ for(int k=0;k<2;++k){
+  face->drawLine(fx,fy+k+2,fx+fw,fy+k,0);face->drawLine(fx+fw,fy+k,fx+fw-2,fy+fh+k,0);
+  face->drawLine(fx+fw-2,fy+fh+k,fx+1,fy+fh+k+2,0);face->drawLine(fx+1,fy+fh+k+2,fx,fy+k+2,0);
+ }
+ // The rule in a ring, bold enough to read through the squeeze.
+ const int size=min(fw,fh)*3/5,ix=w/2-size/2,iy=h/2-size/2;
+ for(int k=0;k<2;++k)face->drawCircle(w/2,h/2,size*3/4+k,0);
+ for(int dx=0;dx<2;++dx)for(int dy=0;dy<2;++dy)
+  NightSceneUI::icon({*face,ix+dx,iy+dy,size},NightSceneUI::rules[v.shift]);
+ // Rivets in the corners.
+ for(const int x:{8,w-9})for(const int y:{8,h-9})face->fillCircle(x,y,1,0);
+ return face;
+}
+
+static void closeHinges(GFXcanvas1& c,int left,int right,int top,int leaf){
+ for(const float at:{.22f,.78f}){
+  const int w=44,x=int(lroundf(left+(right-left)*at))-w/2;
+  // The knuckle along the top edge, then the leaf screwed to the hatch.
+  c.fillRect(x,top-8,w,10,0);c.fillRect(x+1,top-7,w-2,8,1);
+  for(int k=x+4;k<x+w-3;k+=3)c.drawFastVLine(k,top-6,6,0);
+  for(const int s:{x+5,x+w-7})c.fillRect(s,top-6,2,2,0);
+  if(leaf>=3){
+   c.fillRect(x+4,top+2,w-8,leaf,0);c.fillRect(x+5,top+2,w-10,leaf-1,1);
+   if(leaf>=7)for(const int s:{x+9,x+w-11})c.fillRect(s,top+2+leaf/2-1,2,2,0);
+  }
+ }
+}
+
+// The hatch close up, over the visible part of the opening. Opening it swings the free edge
+// toward the player and up: the face shortens toward the hinges and darkens as it tips away
+// from the light, until it hangs overhead as a dark band with a lit edge.
+static void closeHatch(GFXcanvas1& c,const Night::Visit& v,Box area,int shutter,int shake){
+ const int w=area.r-area.l,full=area.b-area.t;
+ if(w<=0||full<=0)return;
+ const float p=constrain(shutter,0,100)/100.0f;
+ constexpr int band=24;
+ const int top=area.t+(shutter?0:shake);
+ const int h=int(lroundf(band+(full-band)*(1-p)));
+ const int thick=shutter?3:0,faceH=h-thick;
+ const int shade=p<.35f?0:int(lroundf(min(1.0f,(p-.35f)/.55f)*14));
+ GFXcanvas1* face=hatchFace(v,w,full);
+ for(int y=max(0,top);y<min(screenHeight,top+faceH);++y){
+  const int sy=constrain(int((y-top+.5f)*full/max(faceH,1)),0,full-1);
+  for(int x=area.l;x<area.r;++x){
+   bool white=face?face->getPixel(x-area.l,sy):true;
+   if(white&&shade&&dither(x,y,shade))white=false;
+   c.drawPixel(x,y,white);
+  }
+ }
+ // The free edge: its thickness, with a lit rim when it hangs open overhead.
+ for(int y=max(0,top+faceH);y<min(screenHeight,top+h);++y)
+  for(int x=area.l;x<area.r;++x)c.drawPixel(x,y,p>.6f&&y==top+faceH+1&&x>area.l+2&&x<area.r-3);
+ // A soft shadow below it on the guest.
+ if(shutter)for(int k=0;k<3;++k){
+  const int y=top+h+k;
+  if(y>=area.b||y>=screenHeight)break;
+  for(int x=area.l;x<area.r;++x)if(dither(x,y,k==0?8:k==1?4:2))c.drawPixel(x,y,0);
+ }
+ // The hinges along the top edge; their leaves shorten as it swings up.
+ closeHinges(c,area.l,area.r,area.t+(shutter?0:shake),int(lroundf(12*(1-p))));
+}
+
 // The button's middle on the screen and how much the wall is zoomed, for the tentacle.
-static void buttonOnScreen(float zoom,float lookX,float lookY,int& x,int& y,float& scale){
- const Projection near=frameProjection(zoom,lookX,lookY);
+static void buttonOnScreen(float zoom,float lookX,float lookY,int& x,int& y,float& scale,float close=0){
+ const Projection near=nearProjection(zoom,lookX,lookY,close);
  x=near.x(buttonX);y=near.y(buttonY);scale=near.scale;
 }
 
+// The hatch for the current view: the usual one swinging out, or the one close up. While
+// the camera moves, one dissolves into the other through an ordered dither, so nothing pops.
+static void hatch(GFXcanvas1& c,const Night::Visit& v,const Projection& near,int shake,Box clip,float close){
+ if(close<=.03f){flap(c,near,v.shutter,shake,clip);return;}
+ if(close>=.97f){closeHatch(c,v,clip,v.shutter,shake);return;}
+ constexpr size_t size=rowBytes*screenHeight;
+ static uint8_t before[size],usual[size];
+ uint8_t* bits=c.getBuffer();
+ memcpy(before,bits,size);
+ flap(c,near,v.shutter,shake,clip);
+ memcpy(usual,bits,size);
+ memcpy(bits,before,size);
+ closeHatch(c,v,clip,v.shutter,shake);
+ const int level=int(lroundf(close*16));
+ for(int y=0;y<screenHeight;++y){
+  // The dither repeats every four pixels, so one byte of it serves the whole row.
+  uint8_t mask=0;
+  for(int bit=0;bit<8;++bit)if(dither(bit,y,level))mask|=128>>bit;
+  uint8_t* row=bits+y*rowBytes;const uint8_t* old=usual+y*rowBytes;
+  for(int i=0;i<rowBytes;++i)row[i]=(row[i]&mask)|(old[i]&~mask);
+ }
+}
+
 static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,float lookY,
-                 int shake,NightFace::Pose face,float press=0){
- const Projection near=frameProjection(zoom,lookX,lookY);
+                 int shake,NightFace::Pose face,float press=0,float close=0){
+ const Projection near=nearProjection(zoom,lookX,lookY,close);
  const Box hole=near.box(opening);
  const Box clip={max(0,hole.l),max(0,hole.t),min(screenWidth,hole.r),min(screenHeight,hole.b)};
+ // Every way out of the scene ends the same: the opening's rounded corners.
+ const auto finish=[&]{restoreCorners(c,hole,near);};
  frame(c,near);
  doorButton(c,near,press);
  lampMoth(c,near,millis());
  const Box sign=near.box({46,179,139,230});
  NightSceneUI::windowPlate(c,visit,sign.l,sign.t,sign.r-sign.l,sign.b-sign.t);
  if(visit.shutter>0){
-  const Projection outside=outsideProjection(zoom,lookX,lookY);
-  street(c,clip,outside,millis());
+  const Projection outside=farProjection(zoom,lookX,lookY,close);
+  street(c,clip,streetProjection(zoom,lookX,lookY,close),millis());
   if(visit.special){
    specialAtWindow(c,visit,outside,clip);
-   flap(c,near,visit.shutter,shake,clip);
-   restoreCorners(c,hole,near);
+   hatch(c,visit,near,shake,clip,close);
+   finish();
    return;
   }
   if(visit.angry){
@@ -863,8 +1088,8 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
    const int tremble=int(lroundf(sinf(visit.age*.09f)*1.5f));
    guest.l+=tremble;guest.r+=tremble;
    jellySprite(c,art,guest,clip,visit.age,face==NightAngryArt::Shout?1:0,3.3f,nullptr,nullptr,true);
-   flap(c,near,visit.shutter,shake,clip);
-   restoreCorners(c,hole,near);
+   hatch(c,visit,near,shake,clip,close);
+   finish();
    return;
   }
   if(visit.accountant()){
@@ -880,8 +1105,8 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
     guest={guest.l+shift,guest.t-bob,guest.r+shift,guest.b-bob};
    }
    jellySprite(c,art,guest,clip,visit.age,0,2.1f);
-   flap(c,near,visit.shutter,shake,clip);
-   restoreCorners(c,hole,near);
+   hatch(c,visit,near,shake,clip,close);
+   finish();
    if(visit.inspected)calculator(c,visit,hole,guest);
    return;
   }
@@ -893,8 +1118,8 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
   jellySprite(c,art,guest,clip,visit.age,face.mouthLevel,visit.id*1.37f,
          NightUI::visitorLids(visit.id,face),NightUI::visitorMouth(visit.id,face),false,visit.id==twoHeads);
  }
- flap(c,near,visit.shutter,shake,clip);
- restoreCorners(c,hole,near);
- if(visit.angry&&visit.phase==Night::Door&&!visit.shutter)angryFist(c,visit,near,shake);
+ hatch(c,visit,near,shake,clip,close);
+ finish();
+ if(close<.5f&&visit.angry&&visit.phase==Night::Door&&!visit.shutter)angryFist(c,visit,near,shake);
 }
 }

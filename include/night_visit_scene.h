@@ -166,8 +166,12 @@ static void entry(GFXcanvas1& c,const Visit& v){
 // The doorkeeper's own tentacle, in his look: dark and soft, rimmed in white so it shows on
 // the light table and on the dark wall, a sheen along its top, a row of suckers down its
 // underside, and a tip that curls round whatever it is holding.
-static void flexibleArm(GFXcanvas1& c,Point root,Point tip,int bend,int grip=3){
- const Point control={(root.x+tip.x)/2+bend,max(tip.y-22,140)};
+// light=true: the close-up version, white like his arms in that picture: a black outline,
+// dithered shade along the underside and black-ringed suckers.
+// arch: how far above the tip the curve bends over (0 = the usual reach); a high arch
+// makes the arm go up and hang down to its tip.
+static void flexibleArm(GFXcanvas1& c,Point root,Point tip,int bend,int grip=3,bool light=false,int arch=0){
+ const Point control={(root.x+tip.x)/2+bend,arch?tip.y-arch:max(tip.y-22,140)};
  constexpr int segments=32;
  Point centers[segments+1];
  int radii[segments+1];
@@ -176,9 +180,15 @@ static void flexibleArm(GFXcanvas1& c,Point root,Point tip,int bend,int grip=3){
   centers[i]=between(between(root,control,t),between(control,tip,t),t);
   radii[i]=int(lroundf(12-(12-(grip+2))*t*t));
  }
- for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i]+2,0);
- for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i]+1,1);
- for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i],0);
+ const int ink=light?0:1,body=light?1:0;   // Outline/detail color and fill color.
+ if(light){
+  // A 2-pixel black outline, so the white arm stands clear of his white head.
+  for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i]+2,0);
+ }else{
+  for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i]+2,0);
+  for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i]+1,1);
+ }
+ for(int i=0;i<=segments;++i)c.fillCircle(centers[i].x,centers[i].y,radii[i],body);
  for(int i=1;i<segments;++i){
   // The side facing up and away gets the sheen, the other side the suckers.
   const float dx=centers[i+1].x-centers[i-1].x,dy=centers[i+1].y-centers[i-1].y;
@@ -186,15 +196,33 @@ static void flexibleArm(GFXcanvas1& c,Point root,Point tip,int bend,int grip=3){
   float nx=-dy/len,ny=dx/len;
   if(ny>0){nx=-nx;ny=-ny;}
   const int r=radii[i];
-  for(int k=1;k<=2;++k){
-   const int x=centers[i].x+int(lroundf(nx*(r-1-k))),y=centers[i].y+int(lroundf(ny*(r-1-k)));
-   if(((x+y)&1)==0)c.drawPixel(x,y,1);
+  if(light){
+   // Shade: a dither that thickens toward the underside edge, like his body's, and a
+   // few specks along the top rim.
+   for(int k=0;k<=4;++k){
+    const int x=centers[i].x-int(lroundf(nx*(r-1-k))),y=centers[i].y-int(lroundf(ny*(r-1-k)));
+    if(k<=1||(k<=3?((x+y)&1)==0:((x&1)==0&&(y&1)==0)))c.drawPixel(x,y,0);
+   }
+   const int x=centers[i].x+int(lroundf(nx*(r-1))),y=centers[i].y+int(lroundf(ny*(r-1)));
+   if((x&1)==0&&(y%3)==0)c.drawPixel(x,y,0);
+  }else{
+   for(int k=1;k<=2;++k){
+    const int x=centers[i].x+int(lroundf(nx*(r-1-k))),y=centers[i].y+int(lroundf(ny*(r-1-k)));
+    if(((x+y)&1)==0)c.drawPixel(x,y,1);
+   }
   }
   if(i>=4&&i<=segments-3&&i%3==0){
-   const int x=centers[i].x-int(lroundf(nx*(r-3))),y=centers[i].y-int(lroundf(ny*(r-3)));
+   const int x=centers[i].x-int(lroundf(nx*(r-4))),y=centers[i].y-int(lroundf(ny*(r-4)));
    const int cup=max(1,r/4);
-   c.fillCircle(x,y,cup+1,1);
-   c.fillCircle(x,y,max(0,cup-1),0);
+   if(light){
+    // Like the suckers on his arms: a black ring, a white rim and a dark middle.
+    c.fillCircle(x,y,cup+2,0);
+    c.fillCircle(x,y,cup+1,1);
+    c.fillCircle(x,y,max(0,cup-1),0);
+   }else{
+    c.fillCircle(x,y,cup+1,ink);
+    c.fillCircle(x,y,max(0,cup-1),body);
+   }
   }
  }
  // The curled tip.
@@ -206,8 +234,8 @@ static void flexibleArm(GFXcanvas1& c,Point root,Point tip,int bend,int grip=3){
   const float px=tip.x+ux*grip*1.6f*sinf(a)+uy*grip*1.6f*(1-cosf(a));
   const float py=tip.y+uy*grip*1.6f*sinf(a)-ux*grip*1.6f*(1-cosf(a));
   const int r=max(1,grip+1-k/2);
-  c.fillCircle(lroundf(px),lroundf(py),r+1,1);
-  c.fillCircle(lroundf(px),lroundf(py),r,0);
+  c.fillCircle(lroundf(px),lroundf(py),r+1,light?0:1);
+  c.fillCircle(lroundf(px),lroundf(py),r,body);
  }
 }
 
@@ -587,18 +615,25 @@ static void hall(GFXcanvas1& c,const Visit& v){
 
 // The doorkeeper close up, moved by dx, dy. Rising (dy<0) stretches him a little so his
 // body still reaches the bottom of the screen: his chest fills with air.
+// The close-up picture ends at its row 210; drawn this much lower, his body reaches the
+// bottom of the screen instead of stopping short. Every overlay on the close-up adds it.
+constexpr int faceDrop=29;
 static void closeUp(GFXcanvas1& c,int dx,int dy){
- if(!dx&&!dy){bg(c,NightArt::sweat);return;}
  c.fillScreen(0);
- sprite(c,NightArt::sweat,dx,dy,320,dy<0?240-dy:240);
+ sprite(c,NightArt::sweat,dx,dy+faceDrop,320,240);
+ // Lifted (a deep breath): the body's last row carries on down to the edge.
+ if(dy<0){
+  uint8_t* buf=c.getBuffer();
+  for(int y=240+dy;y<240;++y)memcpy(buf+y*40,buf+(239+dy)*40,40);
+ }
 }
 // His half-open eyes shut: the lids come down over both of them (0..1).
 static void shutEyes(GFXcanvas1& c,int dx,int dy,float close){
  if(close<=0)return;
  const int pixels=mix(0,8,close);
  for(int x:{105,187}){
-  c.fillRect(x+dx,100+dy,44,pixels,1);
-  c.drawLine(x+2+dx,100+dy+pixels,x+40+dx,100+dy+pixels,0);
+  c.fillRect(x+dx,100+faceDrop+dy,44,pixels,1);
+  c.drawLine(x+2+dx,100+faceDrop+dy+pixels,x+40+dx,100+faceDrop+dy+pixels,0);
  }
 }
 // A puff of breath drifting off and fading.
@@ -628,51 +663,112 @@ static void sigh(GFXcanvas1& c,const Visit& v){
  const float open=stage(age,820,950)*(1-stage(age,1380,1560));
  if(open>0){
   // The mouth opens in a long "haaah".
-  c.fillRect(150,108+dy,38,20,1);
+  c.fillRect(150,108+faceDrop+dy,38,20,1);
   const int h=max(1,int(lroundf(open*5)));
-  c.fillRoundRect(162,118+dy-h/2,14,h+3,3,0);
+  c.fillRoundRect(162,118+faceDrop+dy-h/2,14,h+3,3,0);
  }
- for(int k=0;k<3;++k)puff(c,{158,122+dy},(age-920-k*170)/650);
+ for(int k=0;k<3;++k)puff(c,{158,122+faceDrop+dy},(age-920-k*170)/650);
 }
+// ---- the sad version, when the guest walked past the box without paying
+// Filled ellipse, row by row.
+static void ellipse(GFXcanvas1& c,int cx,int cy,int rx,int ry,int color){
+ for(int y=-ry;y<=ry;++y){
+  const int w=int(lroundf(rx*sqrtf(max(0.f,1-float(y*y)/(ry*ry)))));
+  c.drawFastHLine(cx-w,cy+y,2*w+1,color);
+ }
+}
+// One of his eyes redrawn wide open, over the close-up. side: -1 left eye, +1 right.
+// lid 0..1 lowers a sad upper lid (higher at the inner corner); brow 0..1 draws the
+// worried brow above it.
+static void sadEye(GFXcanvas1& c,int cx,int cy,int side,float pupil,Point look,float lid,float brow){
+ constexpr int rx=19,ry=9;
+ c.fillRect(cx-23,cy-26,47,36,1);           // Wipe his own half-shut eye and lid line.
+ ellipse(c,cx,cy,rx,ry,0);
+ ellipse(c,cx,cy,rx-2,ry-2,1);
+ const int pr=max(1,int(lroundf(pupil)));
+ const int px=cx+look.x,py=cy+look.y;
+ c.fillCircle(px,py,pr,0);
+ if(pr>=3)c.fillRect(px-pr/2-1,py-pr/2-1,2,2,1);
+ if(lid>0){
+  // The lid line slopes down toward the outer corner: a sad, heavy look.
+  const int top=cy-ry,drop=int(lroundf(lid*(2*ry-3)));
+  for(int x=cx-rx;x<=cx+rx;++x){
+   const int y=top+drop+int(lroundf((x-cx)*side*.18f*lid));
+   c.drawFastVLine(x,cy-ry-2,max(0,y-(cy-ry-2)),1);
+  }
+  for(int t=0;t<2;++t){
+   const int y0=top+drop+int(lroundf(-rx*side*.18f*lid)),y1=top+drop+int(lroundf(rx*side*.18f*lid));
+   c.drawLine(cx-rx+1,y0+t,cx+rx-1,y1+t,0);
+  }
+ }
+ if(brow>0){
+  // Inner end up, outer end down.
+  const int lift=int(lroundf(brow*5));
+  const int inner=cx-side*13,outer=cx+side*15;
+  for(int t=0;t<2;++t)c.drawLine(outer,cy-ry-7+t,inner,cy-ry-7-lift+t,0);
+ }
+}
+static void tear(GFXcanvas1& c,int x,int y,int size){
+ c.fillCircle(x,y,size+1,0);
+ c.fillTriangle(x-size-1,y-1,x+size+1,y-1,x,y-size*2-3,0);
+ c.fillCircle(x,y,size,1);
+ c.fillTriangle(x-size+1,y-1,x+size-1,y-1,x,y-size*2-1,1);
+ c.drawPixel(x-1,y-1,0);
+}
+// Hopeful look toward the box, then it sinks in: wide eyes and "...", worried brows and
+// heavy lids, he slumps, a tear and a long breath, and he pulls himself together.
+// The sad face over the close-up: eyes wide or heavy-lidded, worried brows, a wobbly
+// mouth. dx/dy: where the close-up sits.
+static void sadFace(GFXcanvas1& c,int dx,int dy,float pupil,Point look,float lid,float sad){
+ const int y=133+dy;                        // Screen rows: the close-up already sits faceDrop lower.
+ sadEye(c,127+dx,y,-1,pupil,look,lid,sad);
+ sadEye(c,210+dx,y,1,pupil,look,lid,sad);
+ if(sad>0){
+  const int my=158+dy;
+  static const int wave[]={0,-1,-2,-1,0,1,2,1,0,-1,-2,-1,0};
+  const int n=int(lroundf(sad*12));
+  for(int i=0;i<=n;++i)c.fillRect(163+dx+i,my+wave[i],1,2,0);
+ }
+}
+// The limp tentacle hanging at the right edge (hang 0..1 brings it up into view).
+static void limpArm(GFXcanvas1& c,float hang,float age,int dy){
+ if(hang<=0)return;
+ const int sway=int(lroundf(sinf(age*.004f)*3*hang));
+ const Point tip={mix(300,274,hang)+sway,mix(262,220,hang)+dy};
+ flexibleArm(c,{306,300},tip,12,3,true,mix(20,90,hang));
+}
+constexpr int slumpDrop=7;
+// Hopeful look toward the box, then it sinks in: wide eyes and "...", worried brows and
+// heavy lids, he slumps, a tentacle hangs limp, a tear and a long breath. He does not
+// pull himself together: he stays like that.
+static void sadSigh(GFXcanvas1& c,const Visit& v){
+ const float age=v.age;
+ const int dy=mix(0,slumpDrop,stage(age,1900,2300));
+ closeUp(c,0,dy);
+ const float realize=stage(age,700,950);
+ const float sad=stage(age,1300,1650);
+ const float down=stage(age,1900,2300);
+ // Pupils: drift down-left toward the box, snap back to the middle, then sink.
+ const float toBox=stage(age,0,350)*(1-realize);
+ const Point look={int(lroundf(-6*toBox)),int(lroundf(2*toBox+3*down))};
+ sadFace(c,0,dy,mix(4,2,realize)+sad*1.5f,look,sad*.45f+down*.2f,sad);
+ // "..." beside his head, one dot at a time.
+ if(age>=800&&age<1500)
+  for(int k=0;k<3;++k)if(age>=800+k*150)c.fillRect(268+k*10,78,5,5,1);
+ limpArm(c,stage(age,1950,2350),age-1950,dy);
+ // A tear forms at the inner corner of his right eye and rolls down.
+ if(age>=2500){
+  const float form=stage(age,2500,2700),run=stage(age,2700,3200);
+  if(run<1)tear(c,195,133+dy+8+mix(0,24,run),max(1,int(lroundf(form*2))));
+ }
+ for(int k=0;k<3;++k)puff(c,{160,152+dy},(age-2650-k*170)/650);
+}
+
 // Wiping his brow after the table is done. Then a knock: he looks round to the door and
 // waits for A to send him back to the window.
-static void rest(GFXcanvas1& c,const Visit& v){
- const float age=v.age;
- const float heard=age-Night::restKnockAge;
- const int dx=heard>0?mix(0,6,stage(heard,80,320)):0;
- closeUp(c,dx,0);
- const float wipe=stage(age,115,390)*(1-stage(age,570,820));
- const float cross=stage(age,390,525);
- const Point at=between({207,70},{228,61},cross);
- const Point tip=between({237,247},at,wipe);
- if(wipe>0)flexibleArm(c,{237,247},tip,25);
-
- if(age<455){
-  const int y=mix(51,58,stage(age,85,320));
-  c.fillTriangle(207,y,204,y+7,210,y+7,0);
-  c.fillCircle(207,y+7,3,0);
-  c.drawPixel(206,y+6,1);
- }else if(age<700){
-  const float flick=stage(age,455,700);
-  const int x=mix(214,265,flick), y=mix(61,74,flick)-lroundf(sinf(flick*3.141593f)*27);
-  if(flick<.65f)c.drawLine(x-3,y+1,x,y,0);
-  c.drawPixel(x,y,1);
-  if(flick<.8f)c.drawPixel(x+6,y-4,1);
- }
- shutEyes(c,dx,0,stage(age,280,410)*(1-stage(age,525,680)));
- const float relief=stage(age,590,775)*(1-stage(heard,0,120));
- if(relief>0){
-  const int y=116+mix(0,5,relief);
-  c.fillRect(153+dx,112,33,16,1);
-  c.drawLine(158+dx,116,169+dx,y,0);
-  c.drawLine(169+dx,y,181+dx,116,0);
- }
- if(heard<0)return;
- if(heard>=120){
-  // Caught off guard: a little round mouth.
-  c.fillRect(153+dx,112,33,16,1);
-  c.fillCircle(169+dx,119,3,0);
- }
+// The next guest at the door: knock bursts at the right edge, "!" over his head and the
+// A prompt. heard: ms since the knock.
+static void knockCue(GFXcanvas1& c,const Visit& v,float heard){
  // The knocks, from the door off to the right: bursts at the edge of the screen.
  static const int hits[3][4]={{0,190,420,-1},{0,280,-1,-1},{0,120,260,480}};
  for(int hit:hits[(v.id+7)%25%3]){   // The next guest's knock.
@@ -687,7 +783,7 @@ static void rest(GFXcanvas1& c,const Visit& v){
  }
  // "!" over his head.
  if(heard<900){
-  const int y=34-mix(0,8,stage(heard,0,120));
+  const int y=34+faceDrop-mix(0,8,stage(heard,0,120));
   c.fillRoundRect(274,y,9,24,3,1);
   c.fillCircle(278,y+32,4,1);
  }
@@ -700,67 +796,139 @@ static void rest(GFXcanvas1& c,const Visit& v){
   c.setTextSize(1);c.setTextColor(0,1);c.setCursor(x+41,y+11);c.print('A');
  }
 }
+// After an unpaid visit he has no calm brow-wipe: still slumped and sad, the tentacle
+// still hanging, he hears the knock almost at once and turns his sad eyes to the door.
+static void sadRest(GFXcanvas1& c,const Visit& v){
+ const float age=v.age,heard=age-v.knockAge();
+ const int dx=heard>0?mix(0,6,stage(heard,80,320)):0;
+ closeUp(c,dx,slumpDrop);
+ const float turn=heard>0?stage(heard,60,260):0;
+ sadFace(c,dx,slumpDrop,3.5f,{int(lroundf(5*turn)),int(lroundf(3-2*turn))},.65f,1);
+ limpArm(c,1,age+400,slumpDrop);
+ if(heard>=0)knockCue(c,v,heard);
+}
+constexpr float wipePace=1.8f;
+static void rest(GFXcanvas1& c,const Visit& v){
+ if(v.unpaid()){sadRest(c,v);return;}
+ const float age=v.age;
+ // The wipe runs wipePace times slower than its first version; the knock comes after it.
+ const float w=age/wipePace;
+ const float heard=age-v.knockAge();
+ const int dx=heard>0?mix(0,6,stage(heard,80,320)):0;
+ closeUp(c,dx,0);
+ const float wipe=stage(w,115,390)*(1-stage(w,570,820));
+ const float cross=stage(w,390,525);
+ const Point at=between({207,70+faceDrop},{228,61+faceDrop},cross);
+ const Point tip=between({237,247+faceDrop},at,wipe);
+ if(wipe>0)flexibleArm(c,{237,247+faceDrop},tip,25,3,true);
+
+ if(w<455){
+  const int y=mix(51,58,stage(w,85,320))+faceDrop;
+  c.fillTriangle(207,y,204,y+7,210,y+7,0);
+  c.fillCircle(207,y+7,3,0);
+  c.drawPixel(206,y+6,1);
+ }else if(w<700){
+  const float flick=stage(w,455,700);
+  const int x=mix(214,265,flick), y=mix(61,74,flick)-lroundf(sinf(flick*3.141593f)*27)+faceDrop;
+  if(flick<.65f)c.drawLine(x-3,y+1,x,y,0);
+  c.drawPixel(x,y,1);
+  if(flick<.8f)c.drawPixel(x+6,y-4,1);
+ }
+ shutEyes(c,dx,0,stage(w,280,410)*(1-stage(w,525,680)));
+ const float relief=stage(w,590,775)*(1-stage(heard,0,120));
+ if(relief>0){
+  const int y=116+faceDrop+mix(0,5,relief);
+  c.fillRect(153+dx,112+faceDrop,33,16,1);
+  c.drawLine(158+dx,116+faceDrop,169+dx,y,0);
+  c.drawLine(169+dx,y,181+dx,116+faceDrop,0);
+ }
+ if(heard<0)return;
+ if(heard>=120){
+  // Caught off guard: a little round mouth.
+  c.fillRect(153+dx,112+faceDrop,33,16,1);
+  c.fillCircle(169+dx,119+faceDrop,3,0);
+ }
+ knockCue(c,v,heard);
+}
 
 // End of a shift: a report sheet slides up and fills in row by row. Right decisions,
 // mistakes and coins earned; three mistakes stamp a reprimand and take the fine.
 // The foot of the sheet shows the next shift's admission rule.
+// Text in the subtitle font, each pixel sx wide and sy tall, in the given colour.
+static void label(GFXcanvas1& c,int x,int y,const char* s,bool ink,int sx=1,int sy=1){
+ while(*s){
+  const auto* g=NightSubtitles::glyph(NightSubtitles::next(s));
+  if(!g){x+=4*sx;continue;}
+  for(int row=0;row<NightSubtitleFont::height;++row){
+   const uint16_t bits=pgm_read_word(&NightSubtitleFont::rows[g->at+row]);
+   for(int col=0;col<g->width;++col)if(bits&(1u<<col))c.fillRect(x+col*sx,y+row*sy,sx,sy,ink);
+  }
+  x+=(g->width+1)*sx;
+ }
+}
+static int labelWidth(const char* s,int sx=1){return NightSubtitles::width(s)*sx;}
+// The rubber stamp: a thick ring, a thin one inside and one tall word, inked black onto
+// the sheet; scale > 1 while it is still coming down.
+static void stamp(GFXcanvas1& c,int cx,int cy,const char* word,float scale){
+ constexpr int R=38,S=2*R+4;
+ static GFXcanvas1 mark(S,S);
+ mark.fillScreen(0);
+ for(int k=0;k<3;++k)mark.drawCircle(S/2,S/2,R-k,1);
+ mark.drawCircle(S/2,S/2,R-6,1);mark.drawCircle(S/2,S/2,R-7,1);
+ label(mark,S/2-labelWidth(word)/2,S/2-15,word,1,1,2);
+ const float ca=1/scale,sa=0;
+ const int reach=int(R*scale)+2;
+ for(int y=-reach;y<=reach;++y)for(int x=-reach;x<=reach;++x){
+  const int sx=int(lroundf(x*ca+y*sa))+S/2,sy=int(lroundf(-x*sa+y*ca))+S/2;
+  if(sx>=0&&sy>=0&&sx<S&&sy<S&&mark.getPixel(sx,sy))c.drawPixel(cx+x,cy+y,0);
+ }
+}
+// End of the shift: a plain report sheet on a clipboard. The rows fill in one by one,
+// then a stamp comes down: "ОТЛИЧНО", or "ВЫГОВОР" after three mistakes (with the fine).
 static void report(GFXcanvas1& c,const Visit& v){
- using NightSceneUI::Icon;
- using NightSceneUI::icon;
  const float age=v.age;
  c.fillScreen(0);
- const int top=22+mix(218,0,stage(age,0,380));
- constexpr int x=78,w=164,h=206;
- // Paper on a clipboard.
- c.fillRoundRect(x,top,w,h,5,1);
- c.drawRoundRect(x+3,top+3,w-6,h-6,3,0);
- c.fillRoundRect(x+w/2-22,top-7,44,15,4,0);
- c.fillRoundRect(x+w/2-19,top-5,38,11,3,1);
- c.fillRect(x+w/2-8,top-2,16,5,0);
- // Header: the rule of the shift that just ended, and a mark per guest: dot right, cross wrong.
- icon({c,x+14,top+14,26},NightSceneUI::rules[v.reportShift%6]);
- for(int i=0;i<6;++i){
-  const int mx=x+60+i*15,my=top+27;
-  if(i<v.reportRight)c.fillCircle(mx,my,4,0);
-  else if(i<v.reportRight+v.reportWrong){c.drawLine(mx-4,my-4,mx+4,my+4,0);c.drawLine(mx+4,my-4,mx-4,my+4,0);}
-  else c.drawCircle(mx,my,4,0);
- }
- c.drawFastHLine(x+10,top+48,w-20,0);
- c.setTextColor(0);c.setTextSize(3);
- char text[8];
- const int rows[]={v.reportRight,v.reportWrong,v.reportEarned};
- for(int i=0;i<3;++i){
-  if(age<450+250*i)break;
-  const int y=top+56+i*30;
-  if(i==0)icon({c,x+14,y,24},Icon::Check);
-  if(i==1)icon({c,x+14,y,24},Icon::Reject);
-  if(i==2)sprite(c,NightArt::coin,x+15,y+1,22,22);
-  snprintf(text,sizeof(text),i==2?"+%d":"%d",rows[i]);
-  c.setCursor(x+50,y+2);c.print(text);
- }
+ constexpr int x=60,w=200,h=220;
  const bool reprimand=v.reportWrong>=Night::reprimandMistakes;
- if(reprimand&&age>=1250){
-  // The fine on its own row, and a rubber stamp slammed over the sheet.
-  const int y=top+56+3*30;
-  sprite(c,NightArt::coin,x+15,y+1,22,22);
-  snprintf(text,sizeof(text),"-%d",v.reportFine);
-  c.setCursor(x+50,y+2);c.print(text);
-  const int cx=x+124,cy=top+120,r=mix(40,27,stage(age,1250,1370));
-  for(int ring=0;ring<3;++ring)c.drawCircle(cx,cy,r-ring,0);
-  c.drawCircle(cx,cy,r-7,0);
-  icon({c,cx-r/2,cy-r/2,r},Icon::Reject);
-  icon({c,cx-r/2+1,cy-r/2,r},Icon::Reject);
+ const bool slam=age>=Night::reportStampAge&&age<Night::reportStampAge+110;
+ const int top=10+mix(230,0,stage(age,0,380))+(slam?2:0);
+ c.fillRoundRect(x,top,w,h,4,1);
+ // The clip.
+ c.fillRoundRect(x+w/2-26,top-5,52,14,5,0);
+ c.fillRoundRect(x+w/2-24,top-3,48,10,4,1);
+ c.fillRect(x+w/2-9,top-1,18,3,0);
+ // Title, shift number.
+ const char* title="ОТЧЁТ О СМЕНЕ";
+ label(c,x+w/2-labelWidth(title,2)/2+1,top+16,title,0,2,2);
+ c.fillRect(x+20,top+46,w-40,1,0);
+ char text[24];
+ snprintf(text,sizeof(text),"Смена %u",unsigned(v.shifts?v.shifts:1));
+ label(c,x+w/2-labelWidth(text)/2,top+52,text,0);
+ // The rows, with a dotted leader to the number.
+ const char* names[]={"Верно","Ошибки","Заработано","Штраф"};
+ const int rows=reprimand?4:3;
+ for(int i=0;i<rows;++i){
+  if(age<450+220*i)break;
+  const int y=top+72+i*16;
+  if(i==0)snprintf(text,sizeof(text),"%u/%u",unsigned(v.reportRight),unsigned(v.reportRight+v.reportWrong));
+  else if(i==1)snprintf(text,sizeof(text),"%u",unsigned(v.reportWrong));
+  else if(i==2)snprintf(text,sizeof(text),"%u",unsigned(v.reportEarned));
+  else snprintf(text,sizeof(text),"-%u",unsigned(v.reportFine));
+  const int left=x+22,right=x+w-22,nameEnd=left+labelWidth(names[i]),valueAt=right-labelWidth(text);
+  label(c,left,y,names[i],0);
+  label(c,valueAt,y,text,0);
+  for(int d=nameEnd+5;d<valueAt-4;d+=3)c.drawPixel(d,y+9,0);
  }
- // Foot: the next shift's rule, and A to start it once the sheet is filled in.
- if(age>=Night::reportReadyAge){
-  const int y=top+h-30;
-  c.drawFastHLine(x+10,y-6,w-20,0);
-  NightSceneUI::Mark{c,x+14,y,22}.arrow(1,8,14,8);
-  icon({c,x+44,y-2,24},NightSceneUI::rules[v.shift%6]);
-  if((v.age/400)%2==0){
-   c.drawCircle(x+w-24,y+10,8,0);
-   c.setTextSize(1);c.setCursor(x+w-26,y+7);c.print('A');
-  }
+ // The stamp: dropped from a little higher and larger, it lands with a thud.
+ if(age>=Night::reportStampAge-90){
+  const float fall=stage(age,Night::reportStampAge-90,Night::reportStampAge);
+  stamp(c,x+w/2,top+166,reprimand?"ВЫГОВОР":"ОТЛИЧНО",1.5f-.5f*fall);
+ }
+ // A to go on, once the sheet is filled in.
+ if(age>=Night::reportReadyAge&&(v.age/400)%2==0){
+  const int bx=x+w-30,by=top+h-22;
+  label(c,bx,by,"A",0);
+  c.fillTriangle(bx+10,by+3,bx+10,by+11,bx+14,by+7,0);
  }
 }
 }

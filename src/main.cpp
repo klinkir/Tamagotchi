@@ -396,7 +396,7 @@ static const int GM_GX = 197, GM_GY = 107, GM_CW = 62, GM_CH = 84;
 static const int GM_MUG_X = 205, GM_MUG_Y = 120, GM_TOP = 130, GM_BOTTOM = 170;
 static const unsigned long GM_ROUND_MS = 60000;
 static const int GM_MAX_LEVEL = 130;
-static const float GM_POUR_PER_FRAME = 0.875f; // +25% к прежним 0.7
+static const float GM_POUR_PER_FRAME = 2.2f; // В 2.5 раза быстрее прежних 0.875
 static const int GM_EX = 71, GM_EY = 83, GM_EW = GM_GX - GM_EX, GM_EH = 108;
 static const int GM_TEXT_Y = GM_EY + GM_EH + 1; // First row free for captions.
 static_assert(GM_EW >= PourReaction::size && GM_EH >= PourReaction::size,
@@ -441,6 +441,7 @@ static int gClockFlash = 0;
 static float gTapTurn = 0;               // Dial position, 0..1 turn.
 static int gTapGrip = 0, gTapCross = 0;  // Tap frames on screen (frame 0 is in barScene).
 static bool gmInstant = false;          // Resume from power-off: skip the animations.
+static bool gMugInPlace = false;        // The opening already brought the mug in.
 static const uint16_t GM_WALL = 0x18e3;
 static const int GM_TABLE_Y = 175;      // First row of the counter top.
 
@@ -1187,7 +1188,7 @@ static void gmMugMove(const uint16_t *back, unsigned long ms, Shape shape) {
 template <typename Fresh>
 static void gmSwapMug(bool serveOld, Fresh fresh) {
 #if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
-  uint16_t *back = gmInstant ? nullptr : new (std::nothrow) uint16_t[GM_CW * 240];
+  uint16_t *back = gmInstant || gMugInPlace ? nullptr : new (std::nothrow) uint16_t[GM_CW * 240];
   if (back) {
     const unsigned long started = millis();
     const uint16_t *screen = tft.getBuffer();
@@ -1223,13 +1224,15 @@ static void gmSwapMug(bool serveOld, Fresh fresh) {
 static void gmStep(float flow, int sx) {
   // Each unit of foam contains a quarter unit of drink. As bubbles pop,
   // liquid rises slightly while the top of the head falls.
-  const float settlingRate = (flow > 0) ? 1.0f : 2.0f;
-  const float collapsed=min(gFoamHeight, settlingRate*(0.06f + 0.016f*gFoamHeight));
+  // A thick head while pouring: about half of what rises is foam. It barely settles while
+  // beer keeps coming, then melts away over a few seconds once the pour stops.
+  const float collapsed=min(gFoamHeight, flow > 0 ? 0.004f + 0.002f*gFoamHeight
+                                                  : 0.015f + 0.008f*gFoamHeight);
   gFoamHeight-=collapsed;
   wLevel+=collapsed*0.25f;
   if (flow>0) {
     const float poured=GM_POUR_PER_FRAME*flow;
-    const float newFoam=poured*(0.22f+0.55f*flow);
+    const float newFoam=poured*(0.8f+0.4f*min(flow,1.0f));
     wLevel+=poured-0.25f*newFoam;
     gFoamHeight+=newFoam;
     int c = wCol(sx);
@@ -1308,15 +1311,353 @@ static void gmNewCustomer(bool serveOld = false) {
   });
 }
 
-static void gmTitle() {
+// ---- Opening: a mug slides down the counter.
+// An empty mug comes sliding in from the right, slows down and rocks to a stop under the
+// tap; the tap turns by itself, one drop falls in with a "plink" and the tap turns back.
+// The goose watches from behind the counter. A or B skips it.
+static const int GM_SLIDE_W = BAR_W - GM_GX;             // Glass canvas to the right edge.
+static const int GM_SLIDE_FROM = BAR_W - GM_MUG_X + 4;   // Mug offset that hides it.
+static const int GM_DROP_X = 226 - GM_GX;                // Under the spout, in the strip.
+static const int GM_DROP_BOTTOM = GM_BOTTOM - 3 - GM_GY;
+static const unsigned long GM_INTRO_MS = 1900;
+
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+// back: the counter strip without the mug. dx: mug offset to the right. dropY < 0: no
+// drop. splash: 1-3 while the drop's splash spreads.
+static void gmIntroFrame(const uint16_t *back, uint16_t *frame, int dx, int dropY, int splash) {
+  const uint16_t *mug = gmGlass->getBuffer();
+  memcpy(frame, back, GM_SLIDE_W * GM_CH * sizeof(uint16_t));
+  for (int y = 0; y < GM_CH; ++y) {
+    const uint16_t *bare = barScene + (GM_GY + y) * BAR_W + GM_GX;
+    for (int x = 0; x < GM_CW; ++x) {
+      const int tx = x + dx;
+      if (tx < 0 || tx >= GM_SLIDE_W) continue;
+      const uint16_t c = mug[y * GM_CW + x];
+      if (c != bare[x]) frame[y * GM_SLIDE_W + tx] = c;   // Whatever differs is the mug.
+    }
+  }
+  auto dot = [frame](int x, int y, uint16_t c) {
+    if (x >= 0 && x < GM_SLIDE_W && y >= 0 && y < GM_CH) frame[y * GM_SLIDE_W + x] = c;
+  };
+  if (dropY >= 0)
+    for (int y = 0; y < 3; ++y) {
+      dot(GM_DROP_X, dropY + y, y == 2 ? gTop : gBub);
+      if (y) dot(GM_DROP_X + 1, dropY + y, gTop);
+    }
+  if (splash) {
+    const int rise = splash == 2 ? 2 : 1;
+    dot(GM_DROP_X - 1 - splash, GM_DROP_BOTTOM + 2 - rise, gBub);
+    dot(GM_DROP_X + 2 + splash, GM_DROP_BOTTOM + 2 - rise, gBub);
+  }
+  tft.drawRGBBitmap(GM_GX, GM_GY, frame, GM_SLIDE_W, GM_CH);
+}
+#endif
+
+static void gmIntro() {
+#if defined(REAL_P4) || !defined(ARDUINO_ARCH_ESP32)
+  uint16_t *back = new (std::nothrow) uint16_t[GM_SLIDE_W * GM_CH];
+  uint16_t *frame = new (std::nothrow) uint16_t[GM_SLIDE_W * GM_CH];
+  if (!back || !frame) { delete[] back; delete[] frame; gmDrawGlass(false, 0); return; }
+  // The counter without the mug: the bare scene under the glass canvas, the screen
+  // (clock and all) to its right.
+  const uint16_t *screen = tft.getBuffer();
+  for (int y = 0; y < GM_CH; ++y)
+    for (int x = 0; x < GM_SLIDE_W; ++x) {
+      const int i = (GM_GY + y) * BAR_W + GM_GX + x;
+      back[y * GM_SLIDE_W + x] = x < GM_CW ? barScene[i] : screen[i];
+    }
+  gmDrawGlass(false, 0, false);   // The mug's pixels; shown by gmIntroFrame.
+  confirmClick(); backClick();
+  const unsigned long start = millis();
+  unsigned long tickAt = 0;
+  bool clink = false, plink = false;
+  while (true) {
+    const unsigned long now = millis(), t = now - start;
+    if (gamesMenuRequested || confirmClick() || backClick() || t >= GM_INTRO_MS) break;
+    // The slide: it arrives still moving, overshoots a little and rocks back.
+    int dx = GM_SLIDE_FROM;
+    if (t >= 150 && t < 750) {
+      const float p = (t - 150) / 600.0f;
+      dx = lroundf(GM_SLIDE_FROM * (1 - p) * (1 - 0.7f * p));
+      if (dx > 10 && now - tickAt >= 60) { tickAt = now; gameTone(BUZZER, 90 + random(40), 20); }
+    } else if (t >= 750) {
+      const float s = (t - 750) / 1000.0f;
+      dx = lroundf(-4 * expf(-s * 9) * sinf(s * 40));
+      if (!clink) { clink = true; gameTone(BUZZER, 1760, 25); }
+    }
+    // The tap opens a little, lets one drop go and closes again.
+    float tap = 0;
+    if (t >= 1000 && t < 1250) tap = 0.1f * (t - 1000) / 250;
+    else if (t >= 1250 && t < 1550) tap = 0.1f;
+    else if (t >= 1550 && t < 1800) tap = 0.1f * (1 - (t - 1550) / 250.0f);
+    gmTurnTap(tap);
+    int dropY = -1, splash = 0;
+    if (t >= 1250 && t < 1480) {
+      const float p = (t - 1250) / 230.0f;
+      dropY = lroundf(GM_DROP_BOTTOM * p * p);
+    } else if (t >= 1480 && t < 1600) {
+      splash = 1 + (t - 1480) / 40;
+      if (!plink) { plink = true; gameTone(BUZZER, 1400, 35); }
+    }
+    gmAnimateGoose(now);
+    gmIntroFrame(back, frame, dx, dropY, splash);
+    delay(UiMotion::frameMs);
+  }
+  gmTurnTap(0);
+  gmIntroFrame(back, frame, 0, -1, 0);
+  delete[] back;
+  delete[] frame;
+#endif
+  gmDrawGlass(false, 0);
+}
+
+// ---- Title: the name in the foam.
+// A big mug on the counter fills with beer, the head rises over the rim and its foam
+// forms the letters POUR TIME. Then it idles: bubbles rise, foam pops, a drip runs down
+// the glass, PRESS A blinks. A slides the mug off to the right (the game's mug then
+// slides in the same way); B leaves the game. Returns true to play.
+static const int GM_FT_MX = 108, GM_FT_MY = 60;    // The mug, drawn twice its size.
+static const int GM_FT_FOAM_H = 82;                // Rows the foam can reach.
+static const unsigned long GM_FT_FILL_AT = 300, GM_FT_FILL_MS = 1200;
+// The head starts spilling out just before the mug is full, so it reads as one pour.
+static const unsigned long GM_FT_RISE_AT = GM_FT_FILL_AT + GM_FT_FILL_MS - 200, GM_FT_RISE_MS = 1000;
+static const unsigned long GM_FT_IDLE_AT = GM_FT_RISE_AT + GM_FT_RISE_MS;
+enum : uint8_t { FT_NONE, FT_INK, FT_BODY, FT_SHADE, FT_SHINE, FT_LETTER = 0x10 };
+
+static uint32_t gmFtHash(int x, int y) {
+  uint32_t h = uint32_t(x) * 374761393u + uint32_t(y) * 668265263u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return h ^ (h >> 16);
+}
+
+// The foam head: letters and the cloud on the rim, as a map of colours.
+static void gmFtBuildFoam(uint8_t *map) {
+  static const uint8_t IN = 1, LETTER = 2;
+  uint8_t *shape = new (std::nothrow) uint8_t[BAR_W * GM_FT_FOAM_H];
+  if (!shape) { memset(map, 0, BAR_W * GM_FT_FOAM_H); return; }
+  memset(shape, 0, BAR_W * GM_FT_FOAM_H);
+  GFXcanvas1 text(BAR_W, 40);
+  text.fillScreen(0);
+  text.setTextSize(4); text.setTextColor(1);
+  static const char name[] = "POUR TIME";
+  const int pitch = 27, x0 = (BAR_W - (int(sizeof(name)) - 1) * pitch + 7) / 2;
+  for (int i = 0; name[i]; ++i) { text.setCursor(x0 + i * pitch, 5); text.print(name[i]); }
+  // Letters: the glyphs puffed up by two pixels, a little lumpy.
+  for (int y = 0; y < 40; ++y)
+    for (int x = 0; x < BAR_W; ++x) {
+      if (!text.getPixel(x, y)) continue;
+      const int r = 2 + int(gmFtHash(x, y) % 5 == 0);
+      for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx) {
+          const int px = x + dx, py = y + dy;
+          if (dx * dx + dy * dy > r * r + 1 || px < 0 || px >= BAR_W || py < 0 || py >= GM_FT_FOAM_H) continue;
+          shape[py * BAR_W + px] = LETTER;
+        }
+    }
+  // The cloud on the rim: round lumps, a bit wider than the mug.
+  static const int8_t lumps[][3] = {{-48, 64, 9}, {-36, 58, 12}, {-20, 55, 13}, {-4, 53, 14},
+                                    {12, 54, 13}, {28, 57, 12}, {42, 62, 10}, {52, 67, 7},
+                                    {-52, 70, 6}, {-26, 66, 10}, {20, 66, 10}};
+  for (const auto &l : lumps) {
+    const int cx = GM_FT_MX + 52 + l[0], cy = l[1], r = l[2];
+    for (int y = cy - r; y <= cy + r; ++y)
+      for (int x = cx - r; x <= cx + r; ++x)
+        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r && y >= 0 && y < GM_FT_FOAM_H)
+          if (!shape[y * BAR_W + x]) shape[y * BAR_W + x] = IN;
+  }
+  auto at = [shape](int x, int y) {
+    return x >= 0 && x < BAR_W && y >= 0 && y < GM_FT_FOAM_H ? shape[y * BAR_W + x] : 0;
+  };
+  for (int y = 0; y < GM_FT_FOAM_H; ++y)
+    for (int x = 0; x < BAR_W; ++x) {
+      const uint8_t s = at(x, y);
+      uint8_t v = FT_NONE;
+      if (!s) {
+        // The outline takes the kind of what it surrounds, so letters and cloud part cleanly.
+        const uint8_t n = at(x - 1, y) | at(x + 1, y) | at(x, y - 1) | at(x, y + 1);
+        if (n) v = FT_INK | (n & LETTER ? FT_LETTER : 0);
+      } else {
+        const bool rim = (at(x, y + 1) && at(x, y + 2) && at(x + 1, y + 1)) == false;
+        v = rim ? FT_SHADE : gmFtHash(x, y) % 23 == 0 ? FT_SHINE : FT_BODY;
+        if (s == LETTER) v |= FT_LETTER;
+      }
+      map[y * BAR_W + x] = v;
+    }
+  delete[] shape;
+}
+
+static bool gmFoamTitle() {
+  GameCanvas16 view(BAR_W, 240);
+  uint16_t *screen = view.getBuffer();
+  uint16_t *back = new (std::nothrow) uint16_t[BAR_W * 240];
+  uint8_t *foam = new (std::nothrow) uint8_t[BAR_W * GM_FT_FOAM_H];
+  if (!screen || !back || !foam) { delete[] back; delete[] foam; return true; }
+  // The empty bar: plain wall over the counter, without the jar and the clock.
+  for (int y = 0; y < 240; ++y)
+    for (int x = 0; x < BAR_W; ++x) {
+      int sx = x;
+      if (y < 182 && x >= 16 && x < 66) sx = x + 90;
+      if (y < 182 && x >= 248 && x < 304) sx = x - 120;
+      back[y * BAR_W + x] = y < 165 ? GM_WALL : barScene[y * BAR_W + sx];
+    }
+  gmFtBuildFoam(foam);
+  // How far each foam pixel is from the mug's mouth, a little lumpy: the head grows out
+  // of the mug and spreads by this distance.
+  uint8_t *grow = new (std::nothrow) uint8_t[BAR_W * GM_FT_FOAM_H];
+  if (!grow) { delete[] back; delete[] foam; return true; }
+  const int mouthX = GM_FT_MX + 52, mouthY = GM_FT_MY + 18;
+  for (int y = 0; y < GM_FT_FOAM_H; ++y)
+    for (int x = 0; x < BAR_W; ++x) {
+      const float d = sqrtf(float(sq(x - mouthX)) + float(sq(y - mouthY)) * 1.6f);
+      grow[y * BAR_W + x] = uint8_t(min(255.0f, d + gmFtHash(x / 5, y / 5) % 8));
+    }
+  // Foam spots that pop now and then, picked inside the foam body.
+  int pops[14][2] = {};
+  for (int k = 0, i = 0; k < 14 && i < 4000; ++i) {
+    const int x = 40 + int(gmFtHash(i, 7) % 240), y = int(gmFtHash(i, 9) % (GM_FT_FOAM_H - 4));
+    if ((foam[y * BAR_W + x] & 0x0f) == FT_BODY && (foam[(y + 1) * BAR_W + x + 1] & 0x0f) == FT_BODY) {
+      pops[k][0] = x; pops[k][1] = y; ++k;
+    }
+  }
+  const uint16_t ink = 0x0000, colours[] = {0, ink, gBub, gTop, 0xffff};
+  float bubbles[7][2];
+  for (auto &b : bubbles) { b[0] = 9 + random(24); b[1] = 50 - random(40); }
+  uint16_t mug1[52 * 64];
+  char best[16] = {};
+  if (gBest > 0) snprintf(best, sizeof(best), "BEST $%d", gBest);
+
+  confirmClick(); backClick(); encDelta();
+  unsigned long start = millis(), tickAt = 0, leaveAt = 0, lastFrame = 0;
+  bool chimed = false, play = true;
+  while (true) {
+    const unsigned long now = millis();
+    if (now - lastFrame < 25) { delay(1); continue; }
+    const unsigned long frameGap = lastFrame ? now - lastFrame : 0;
+    lastFrame = now;
+    systemService();
+    if (gamesMenuRequested) { play = false; break; }
+    unsigned long t = now - start;
+    const bool a = confirmClick(), b = backClick();
+    encDelta();
+    if (b && !leaveAt) { play = false; break; }
+    if (a && !leaveAt) {
+      if (t < GM_FT_IDLE_AT) { start = now - GM_FT_IDLE_AT; t = GM_FT_IDLE_AT; }   // Skip to the end.
+      else { leaveAt = now; gameTone(BUZZER, 260, 50); }
+    }
+    const int exitDx = leaveAt ? int(lroundf(260 * sq(min(1.0f, (now - leaveAt) / 380.0f)))) : 0;
+    if (leaveAt && now - leaveAt >= 380) break;
+
+    // Beer in the mug, filling up; a little foam on top once it is nearly full.
+    const float fill = t < GM_FT_FILL_AT ? 0 : min(1.0f, float(t - GM_FT_FILL_AT) / GM_FT_FILL_MS);
+    const int level = lroundf(41 * (fill < 0.5f ? 2 * fill * fill : 1 - 2 * sq(1 - fill)));
+    const int foamRows = level > 22 ? (level - 22) * 2 / 3 : 0;   // Up to the rim when full.
+    if (fill > 0 && fill < 1 && now - tickAt >= 45) { tickAt = now; gameTone(BUZZER, 350 + level * 6, 12); }
+    for (int i = 0; i < 52 * 64; ++i) mug1[i] = GOOSE_KEY;
+    for (int r = 0; r < level; ++r) {
+      const int my = 50 - r, row = my - 10;
+      const int surface = r == level - 1;
+      for (int x = PourArt::left[row] + 1; x < PourArt::right[row]; ++x) {
+        uint16_t c = r < 5 ? gDeep : gWater;
+        if (r >= level - foamRows) c = (x * 3 + my * 7) % 19 == 0 ? gTop : gBub;
+        else if (surface) c = gTop;
+        mug1[my * 52 + x] = c;
+      }
+    }
+    for (auto &bb : bubbles) {
+      bb[1] -= frameGap * 0.012f;
+      if (bb[1] < 51 - level + foamRows) { bb[0] = 9 + random(24); bb[1] = 50; }
+      const int bx = int(bb[0]), by = int(bb[1]);
+      if (level > 6 && by <= 50 && by > 50 - level + foamRows) mug1[by * 52 + bx] = gBub;
+    }
+    for (int i = 0; i < 52 * 64; ++i)
+      if (PourArt::mug[i] != GOOSE_KEY) mug1[i] = PourArt::mug[i];
+
+    memcpy(screen, back, BAR_W * 240 * sizeof(uint16_t));
+    const int mx = GM_FT_MX + exitDx;
+    // The stream while it fills.
+    if (fill > 0 && fill < 1)
+      for (int y = 0; y < GM_FT_MY + 2 * (50 - level); ++y)
+        for (int x = 0; x < 4; ++x) screen[y * BAR_W + mx + 50 + x] = x == 0 ? gTop : gBub;
+    for (int y = 0; y < 128; ++y)
+      for (int x = 0; x < 104; ++x) {
+        const uint16_t c = mug1[(y / 2) * 52 + x / 2];
+        const int sx = mx + x;
+        if (c != GOOSE_KEY && sx < BAR_W) screen[(GM_FT_MY + y) * BAR_W + sx] = c;
+      }
+    // The head: it wells up out of the mouth of the mug and spreads outward, swelling
+    // over the rim and then into the letters; its advancing edge is outlined.
+    if (t >= GM_FT_RISE_AT) {
+      const float p = min(1.0f, float(t - GM_FT_RISE_AT) / GM_FT_RISE_MS);
+      const float reach = 175 * (1 - sq(1 - p)) + 6 * sinf(t * 0.025f) * (1 - p);
+      if (p < 1 && now - tickAt >= 55) { tickAt = now; gameTone(BUZZER, 700 + int(500 * p), 8); }
+      for (int y = 0; y < GM_FT_FOAM_H; ++y)
+        for (int x = 0; x < BAR_W; ++x) {
+          const uint8_t v = foam[y * BAR_W + x];
+          if (!v) continue;
+          const bool letter = v & FT_LETTER;
+          if (leaveAt && letter) continue;   // The letters pop as the mug leaves.
+          const float g = grow[y * BAR_W + x];
+          if (p < 1 && g > reach) continue;
+          uint16_t c = colours[v & 0x0f];
+          if (p < 1 && g > reach - 2 && (v & 0x0f) != FT_INK) c = ink;   // The front.
+          const int sx = x + (letter ? 0 : exitDx);
+          if (sx < BAR_W) screen[y * BAR_W + sx] = c;
+        }
+      if (p >= 1 && !chimed) { chimed = true; gameTone(BUZZER, 1568, 110); }
+    }
+    if (t >= GM_FT_IDLE_AT && !leaveAt) {
+      // Foam pops: a dimple shows for a moment, then the foam closes over it.
+      for (int k = 0; k < 14; ++k) {
+        if (((t / 140) + k * 5) % 31) continue;
+        const int x = pops[k][0], y = pops[k][1];
+        screen[y * BAR_W + x] = screen[y * BAR_W + x + 1] = gTop;
+        screen[(y + 1) * BAR_W + x] = gTop;
+      }
+      // A drip down the front of the glass every few seconds.
+      const unsigned long d = (t - GM_FT_IDLE_AT) % 2800;
+      if (d < 1300) {
+        const int dy = GM_FT_MY + 12 + int(60 * sq(d / 1300.0f)), dx = mx + 22;
+        for (int y = -3; y <= 3; ++y)
+          for (int x = -3; x <= 3; ++x) {
+            const int rr = x * x + y * y;
+            if (rr <= 4) screen[(dy + y) * BAR_W + dx + x] = rr <= 1 ? 0xffff : gBub;
+            else if (rr <= 9) screen[(dy + y) * BAR_W + dx + x] = ink;
+          }
+      }
+      // Captions on the counter.
+      view.setTextSize(1);
+      view.setTextColor(gBG);
+      if (best[0]) { view.setCursor((BAR_W - int(strlen(best)) * 6) / 2, 200); view.print(best); }
+      if ((t - GM_FT_IDLE_AT) % 1000 < 680) {
+        static const char press[] = "PRESS A TO POUR";
+        view.setTextSize(2);
+        view.setCursor((BAR_W - int(sizeof(press) - 1) * 12) / 2, 216);
+        view.print(press);
+      }
+    }
+    tft.drawRGBBitmap(0, 0, screen, BAR_W, 240);
+  }
+  delete[] back;
+  delete[] foam;
+  delete[] grow;
+  return play;
+}
+
+static void gmTitle(bool intro = false) {
   gmScene();
   wReset(); wLevel = 0; gFoamHeight = 0; gTarget = 70;
   gSpillOccurred = false;
   gWingLevel=gTarget; gWingRow=gmLevelRow(gTarget); gWingAt=millis();
   PourTimeClock::draw(tft, GM_ROUND_MS/1000);
-  gmDrawGlass(false, 0);
+  if (!intro) gmDrawGlass(false, 0);   // The opening brings the mug in itself.
   gmJarHide();
   gmSetGooseMood(GOOSE_IDLE);
+  if (intro) {
+    // From the foam title: the mug slides in and the round starts with it.
+    gmIntro();
+    gmState = GM_TITLE;
+    return;
+  }
   char best[16] = {};
   if (gBest > 0) snprintf(best, sizeof(best), "BEST $%d", gBest);
   gmBandText(gBest > 0 ? best : nullptr);
@@ -1682,12 +2023,23 @@ void runGame() {
   gmInitColors();
   prefs.begin("pour", false);
   gBest = prefs.getUInt("best", 0);
-  gmTitle();
-  if(resumeMode==1)restorePour();
+  bool leave = false;      // B on the title: back to the games menu.
+  if (resumeMode == 1) {   // Back from power-off: straight to where it was.
+    gmTitle();
+    restorePour();
+  } else if (gmFoamTitle()) {
+    gmTitle(true);
+    // The mug that slid in is the first customer's: no second mug drops in.
+    gMugInPlace = true;
+    gmStart();
+    gMugInPlace = false;
+  } else {
+    leave = true;
+  }
   confirmClick(); backClick(); encDelta();
   unsigned long lastFrame = millis();
   int frameNo = 0;
-  while (true) {
+  while (!leave) {
     const unsigned long now = millis();
     if (now - lastFrame < 20) { delay(1); continue; }
     lastFrame = now;

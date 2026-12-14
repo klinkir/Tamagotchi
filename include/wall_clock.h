@@ -53,8 +53,9 @@ inline DateTime fromEpoch(int64_t epoch) {
   return t;
 }
 
-// The first day counts as day 1; a "since" date in the future gives 0.
+// Days that have passed since the "since" date: 0 on that day itself, 1 the day after.
+// A "since" date in the future gives 0.
 inline unsigned daysTogether(int32_t since, int32_t today) {
-  return today >= since ? unsigned(today - since + 1) : 0;
+  return today >= since ? unsigned(today - since) : 0;
 }
 }  // namespace WallClock

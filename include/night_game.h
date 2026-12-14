@@ -84,25 +84,26 @@ static const Visitor& guestArt(const Visit& v){
 #include "night_pay_machine.h"
 #include "night_arms_art.h"
 #include "night_window_scene.h"
-#include "night_visit_scene.h"
 #include "night_subtitles.h"
+#include "night_visit_scene.h"
 
 namespace NightUI {
 // Letting a guest in: the doorkeeper's tentacle reaches up from the bottom right and
 // presses the button where the door lever was; once it is in, the guest comes in.
 constexpr int32_t pressReachMs=430,pressDownMs=180,pressMs=820;
 
-// pressing: ms since A let the guest in, or -1.
+// pressing: ms since A let the guest in, or -1. close: 0 the usual view of the window,
+// 1 face pressed to the opening (B at the window).
 static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,
-                 NightFace::Pose face={},float look=0,float tilt=0,int32_t pressing=-1){
+                 NightFace::Pose face={},float look=0,float tilt=0,int32_t pressing=-1,float close=0){
  switch(v.phase){
   case Door:case Refused:{
    const float t=float(pressing);
    const float press=pressing<pressReachMs?0:clamp01((t-pressReachMs)/pressDownMs);
-   NightWindow::draw(c,v,camera,look,tilt,shake,face,press);
+   NightWindow::draw(c,v,camera,look,tilt,shake,face,press,close);
    if(pressing>=0){
     int bx,by;float scale;
-    NightWindow::buttonOnScreen(camera,look,tilt,bx,by,scale);
+    NightWindow::buttonOnScreen(camera,look,tilt,bx,by,scale,close);
     const NightVisitScene::Point root={338,262},target={bx+int(lroundf(2*scale)),by+int(lroundf((1+1.5f*press)*scale))};
     NightVisitScene::flexibleArm(c,root,NightVisitScene::between(root,target,ease(t/pressReachMs)),14,3);
    }
@@ -113,7 +114,7 @@ static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused
   case Choose:case Eating:case Clear:case Sweep:NightVisitScene::table(c,v);break;
   case Hall:NightVisitScene::hall(c,v);break;
   case Rest:NightVisitScene::rest(c,v);break;
-  case Sigh:NightVisitScene::sigh(c,v);break;
+  case Sigh:if(v.unpaid())NightVisitScene::sadSigh(c,v);else NightVisitScene::sigh(c,v);break;
   case Report:NightVisitScene::report(c,v);break;
  }
  // The photographer's flash: the whole screen white, over the scene and the interface.
@@ -163,12 +164,13 @@ static void save(const Visit& v){
  Preferences p;if(!p.begin("nightvis",false))return;
  uint32_t state=uint32_t(v.id)|(uint32_t(v.shift)<<5)|(uint32_t(v.inShift)<<8)|(uint32_t(v.visits)<<11)|(uint32_t(v.money&8191)<<19);
  p.putUInt("progress",state);
- p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16));p.end();
+ p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16));
+ p.putUInt("shifts",v.shifts);p.end();
 }
 static void load(Visit& v){
  Preferences p;
  if(p.begin("nightvis",true)){
-  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);p.end();
+  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);v.shifts=p.getUInt("shifts",0);p.end();
   v.shiftRight=counts&255;v.shiftWrong=(counts>>8)&255;v.shiftEarned=(counts>>16)&255;
   v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
  }
@@ -215,7 +217,9 @@ static void runNightVisitors(){
  int32_t pressing=-1;  // Letting the guest in: ms since the tentacle set off for the button.
  uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0,nextChat=0;
  face.reset(v.id,last);
- NightWindow::Motion camera,shutterDisplay,look,tilt;
+ NightWindow::Motion camera,shutterDisplay,look,tilt,nearView;
+ bool closeView=false;  // B at the window: face pressed to the opening.
+ uint32_t closeAt=millis();
  int gazeX=0,gazeY=0,heldX=0,heldY=0;
  uint32_t gazeHeld=0;
  confirmClick();backClick();encDelta();
@@ -244,6 +248,9 @@ static void runNightVisitors(){
   heldX=lookDirection;heldY=tiltDirection;
   bool eligible=(guestArt(v).tags&(1<<v.shift))!=0;
   if(paused){if(b){saveOnExit(v);break;}if(a){paused=false;resumeRewind(v);}}
+  // At the window B moves the doorkeeper's face up to the opening and back; the pause is
+  // then on MENU, as everywhere.
+  else if(b&&v.phase==Door){closeView=!closeView;gameTone(BUZZER,closeView?330:262,18);}
   else if(b){paused=true;gameNoTone(BUZZER);face.stopVoice();}
   else{
    face.advance(dt);
@@ -315,7 +322,7 @@ static void runNightVisitors(){
     }
    }
    if(v.special>=Photographer&&before==Door&&v.phase!=Door)gameNoTone(BUZZER);
-   if(before==Rest&&v.phase==Rest&&ageBefore<restKnockAge&&v.age>=restKnockAge){
+   if(before==Rest&&v.phase==Rest&&ageBefore<v.knockAge()&&v.age>=v.knockAge()){
     // The next guest knocks while the doorkeeper is still wiping his brow.
 #ifdef REAL_P4
     sound(NightAudio::knocks[(v.id+7)%25%3]);
@@ -324,11 +331,11 @@ static void runNightVisitors(){
 #endif
    }
    if(before==Hall&&!wasPaid&&v.paid&&v.correct&&v.served)gameTone(BUZZER,1047,55);
-   if(before!=Report&&v.phase==Report){
-    // A stamp thud for a reprimand, a short rising chime for a clean shift.
-    if(v.reportFine||v.reportWrong>=reprimandMistakes)gameTone(BUZZER,110,220);
+   if(before!=Report&&v.phase==Report)save(v);
+   if(v.phase==Report&&(before!=Report||ageBefore<reportStampAge)&&v.age>=reportStampAge){
+    // The stamp comes down: a thud for a reprimand, a short rising chime for a good shift.
+    if(v.reportWrong>=reprimandMistakes)gameTone(BUZZER,110,220);
     else{gameTone(BUZZER,1319,60);delay(70);gameTone(BUZZER,1760,90);}
-    save(v);
    }
    if(before!=Door&&v.phase==Door){
     save(v);nextKnock=0;nextChat=0;
@@ -415,8 +422,10 @@ static void runNightVisitors(){
    Visit visual=v;
    if(v.phase==Door||v.phase==Refused)visual.shutter=lroundf(shutterDisplay.value);
    if(v.phase!=Door)pressing=-1;
+   nearView.move(closeView?1:0,now-closeAt,9.0f,.004f);closeAt=now;
    draw(canvas,visual,clamp01(camera.value),shake,paused,face.pose(),
-        constrain(look.value,-1.0f,1.0f),constrain(tilt.value,-1.0f,1.0f),pressing);
+        constrain(look.value,-1.0f,1.0f),constrain(tilt.value,-1.0f,1.0f),pressing,
+        NightUI::ease(clamp01(nearView.value)));
    NightUI::present(canvas,previous,band.getBuffer(),first);first=false;
   }
  }

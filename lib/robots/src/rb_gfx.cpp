@@ -24,6 +24,13 @@ void Gfx::init(const Pack* p) {
     dark[1][i] = p->nearest(p->rgb[i][0] * 72 / 100, p->rgb[i][1] * 72 / 100, p->rgb[i][2] * 72 / 100);
     dark[2][i] = p->nearest(p->rgb[i][0] * 50 / 100, p->rgb[i][1] * 50 / 100, p->rgb[i][2] * 50 / 100);
   }
+  // Precompute three coloured glass filters once for the patrol lamps.
+  const int tint[3][3]={{116,189,207},{253,170,54},{255,66,34}};
+  for(int mode=0;mode<3;++mode) for(int i=0;i<256;++i) {
+    auto c=p->rgb[i];
+    lens[mode][i]=p->nearest((c[0]*3+tint[mode][0])/4,
+                             (c[1]*3+tint[mode][1])/4,(c[2]*3+tint[mode][2])/4);
+  }
   clear();
   ambient(1);
 }
@@ -160,6 +167,14 @@ void Gfx::lightRect(int x0, int y0, int x1, int y1, float amount) {
       lm[y][x] = (int16_t)(v < 0 ? 0 : (v > 2 * FULL ? 2 * FULL : v));
     }
   }
+}
+
+void Gfx::tintSpan(int x0,int x1,int y,int tint) {
+  if((unsigned)y>=H || (unsigned)tint>=3) return;
+  if(x0<0) x0=0;
+  if(x1>W) x1=W;
+  uint8_t* row=idx+y*W;
+  for(int x=x0;x<x1;x++) row[x]=lens[tint][row[x]];
 }
 
 void Gfx::resolve(uint16_t* fb) const {

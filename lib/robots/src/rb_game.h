@@ -4,9 +4,12 @@
 
 namespace rb {
 
+constexpr int ROOM_COUNT=6;
+
 enum SaveFlag : uint32_t {
   F_STREET = 1,       // first street visited (legacy save bit)
   F_POWER = 256, F_PHONE = 512,
+  F_ISLAND=1024, F_TICKET=2048, F_MOTH=4096, F_RESCUE=8192,
   F_GATE1 = 2,        // first shutter passed and locked
   F_PLATE = 4,        // cart pushed into the niche, plate down, stopper up
   F_LATCH = 8,        // second shutter held 36 px above the floor
@@ -90,7 +93,7 @@ private:
   Vec2 impact;
   float impactTime = -1;
   void drawAir(uint16_t* fb) const;
-  Room* rooms[4] = {};
+  Room* rooms[ROOM_COUNT] = {};
   int cur = 0;
   enum Pending { P_NONE, P_ROOM, P_RESPAWN, P_END } pending = P_NONE;
   int pendingRoom = 0;
@@ -106,5 +109,7 @@ Room* makeStreet();
 Room* makeCounterweights();
 Room* makeLift();
 Room* makeStairs();
+Room* makePatrol();
+Room* makeTram();
 
 }  // namespace rb
