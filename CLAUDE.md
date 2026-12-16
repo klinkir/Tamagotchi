@@ -144,6 +144,8 @@
 - Каждую готовую видимую деталь сразу показывай в эмуляторе: пересобери его (`desktop\emulator\build.ps1`),
   сам проверь по кадрам через `--script` и пришли `desktop\emulator\build\Tamagotchi-Emulator.zip`.
   К архиву напиши, в какой игре и какими клавишами смотреть изменение. Не копи несколько изменений до конца задачи.
+- Владелец играет во второй эмулятор (`desktop\console\build\TamagotchiEmulator.exe`): после видимого изменения
+  пересобирай оба эмулятора. Проверяй без звука: `TamagotchiEmulator.exe --headless --data <папка> --script "..."`.
 - Скрипты `scripts/build_*.py` требуют Python с Pillow и numpy. На Windows команда `python` бывает заглушкой
   Microsoft Store: тогда запускай Python по полному пути (на втором ПК `C:\tools\Python312\python`).
 - Отправляй на GitHub (push) только когда владелец попросил.
