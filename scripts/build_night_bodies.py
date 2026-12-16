@@ -49,14 +49,21 @@ def main():
             if not path.exists():
                 entries.append('{}')
                 continue
-            grey = np.asarray(Image.open(path).convert('L'), dtype=np.float64)
-            rows, cols = grey.shape[0] // BLOCK, grey.shape[1] // BLOCK
-            pixels = grey[:rows * BLOCK, :cols * BLOCK].reshape(rows, BLOCK, cols, BLOCK).mean((1, 3)) >= 128
-            assert cols == 200, (path, grey.shape)
             portrait = Image.open(ART / f'portrait{visitor}.png').convert('RGBA')
             p_white = (np.asarray(portrait.convert('L')) >= 128) & (np.asarray(portrait.getchannel('A')) >= 128)
-            last = max(y for y in range(200) if p_white[y].any())
-            body = pixels[200:]
+            pw, ph = portrait.size
+            picture = Image.open(path).convert('L')
+            assert picture.width == 800, (path, picture.size)
+            # The reference sent to ChatGPT is the portrait stretched to 800x800 (4x4 blocks for the
+            # square 200x200 ones), so the picture goes back onto the portrait's own grid.
+            rows = round(picture.height * ph / 800)
+            if (pw, ph) == (200, 200):
+                grey = np.asarray(picture, dtype=np.float64)
+                pixels = grey[:rows * BLOCK].reshape(rows, BLOCK, pw, BLOCK).mean((1, 3)) >= 128
+            else:
+                pixels = np.asarray(picture.resize((pw, rows), Image.BOX), dtype=np.float64) >= 128
+            last = max(y for y in range(ph) if p_white[y].any())
+            body = pixels[ph:]
             first = next(y for y in range(len(body)) if body[y].any())
             body = body[first:]
             last_row = max(y for y in range(len(body)) if body[y].any())
@@ -67,7 +74,7 @@ def main():
             packed(out, symbol + 'Bits', body)
             packed(out, symbol + 'Mask', mask)
             entries.append(f'{{{body.shape[1]},{body.shape[0]},{top},{symbol}Bits,{symbol}Mask}}')
-            print(f'guest {visitor}: body {body.shape[1]}x{body.shape[0]} under portrait row {top} (gap closed: {199 - last} rows)')
+            print(f'guest {visitor}: body {body.shape[1]}x{body.shape[0]} under portrait row {top} (gap closed: {ph - 1 - last} rows)')
         out.write('static constexpr Body bodies[25] = {\n ' + ',\n '.join(entries) + '\n};\n}\n')
 
 
