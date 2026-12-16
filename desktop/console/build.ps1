@@ -73,6 +73,19 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host ("  link {0:N1} s" -f $sw.Elapsed.TotalSeconds)
 Write-Host "Built $exe"
+
+# The archive to hand out: the program, the microSD card's resource files next to it (built-in
+# copies are used without them) and the player's guide.
+$pack = Join-Path $out 'Tamagotchi-Emulator'
+if (Test-Path $pack) { Remove-Item -Recurse -Force $pack }
+New-Item -ItemType Directory -Force "$pack\sdcard\tamagotchi" | Out-Null
+Copy-Item $exe $pack
+Copy-Item "$root\sdcard\tamagotchi\*.tgr" "$pack\sdcard\tamagotchi\"
+Copy-Item "$here\README_RU.txt" "$pack\README.txt"
+$zip = Join-Path $out 'Tamagotchi-Emulator.zip'
+if (Test-Path $zip) { Remove-Item -Force $zip }
+Compress-Archive -Path $pack -DestinationPath $zip
+Write-Host "Packed $zip"
 if ($Run) {
   if ($EmuArgs.Count) { Start-Process $exe -WorkingDirectory $out -ArgumentList $EmuArgs }
   else { Start-Process $exe -WorkingDirectory $out }

@@ -85,6 +85,32 @@ def resample(picture, k, dx, dy):
     return grid.resize((800, 1200), Image.NEAREST)
 
 
+def refine(picture, target, k, dx, dy, band=60):
+    """Fine-tune the fit on the portrait's lowest rows, where the body is glued on: a head that
+    fits as a whole can still be a little off at the chin, which shows as a step at the seam."""
+    grey = np.asarray(picture.convert('L'), np.float64)
+    # Box-average about one portrait pixel, so a nearest sample reads like the 4x4 grid.
+    r = max(1, int(round(k / 2)))
+    blur = np.asarray(Image.fromarray(grey.astype(np.uint8)).filter(ImageFilter.BoxBlur(r)), np.float64)
+    white = target >= .5
+    rows = [y for y in range(white.shape[0]) if white[y].any()]
+    last = rows[-1]
+    ys, xs = np.mgrid[max(0, last - band):last + 1, 0:white.shape[1]]
+    want = white[ys, xs]
+    best = (-1, k, dx, dy)
+    for kk in k * np.linspace(.94, 1.06, 13):
+        for ddx in np.arange(-8, 8.5, .5):
+            for ddy in np.arange(-8, 8.5, .5):
+                ox, oy = dx + ddx * kk, dy + ddy * kk
+                px = np.clip((ox + (xs + .5) * kk).astype(int), 0, grey.shape[1] - 1)
+                py = np.clip((oy + (ys + .5) * kk).astype(int), 0, grey.shape[0] - 1)
+                got = blur[py, px] >= 128
+                score = (got & want).sum() / max((got | want).sum(), 1)
+                if score > best[0]:
+                    best = (score, kk, ox, oy)
+    return best
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('pictures', nargs='+')
@@ -99,6 +125,7 @@ def main():
         visitor = scores[0][1]
         runner = scores[1][0][0]
         score, k, dx, dy = fit(picture, targets[visitor])
+        seam, k, dx, dy = refine(picture, targets[visitor], k, dx, dy)
         dest = OUT / f'body{visitor}.png'
         note = ''
         if dest.exists() and visitor not in only:
@@ -107,7 +134,7 @@ def main():
             note = f' (unsure: next best guest {scores[1][1]} at {runner:.2f}; not saved)'
         else:
             resample(picture, k, dx, dy).save(dest)
-        print(f'{Path(path).name}: guest {visitor}, match {score:.2f}, head scale {4 / k:.2f}{note}')
+        print(f'{Path(path).name}: guest {visitor}, match {score:.2f}, seam {seam:.2f}, head scale {4 / k:.2f}{note}')
 
 
 if __name__ == '__main__':

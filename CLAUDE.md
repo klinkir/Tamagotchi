@@ -26,8 +26,7 @@
 | `include/game_open.h` | анимации открытия игр из меню (Pour Time: экран заливает пиво, Lift Rush: складная решётка лифта, Night Visitors: железная штора, остальные: двери). Рисуются поверх кадра при выводе на экран (`p4_display.h`, в эмуляторе окно), сами игры их не знают |
 | `lib/robots/src/` | игра про робота (`rb_*`), один и тот же код для приставки и для ПК |
 | `desktop/robots/` | ПК-версия игры про робота для Windows (`build.ps1`, автотест) |
-| `desktop/emulator/` | эмулятор приставки для Windows: прошивка из `src/main.cpp` с заглушками железа ESP32-P4 (`build.ps1` собирает exe и ZIP) |
-| `desktop/console/` | второй эмулятор приставки (сделан на другом ПК параллельно): та же прошивка, заглушки в `desktop/console/pc/`, сценарии `--headless --script`, подробности в `desktop/console/README.md`. Заглушки обоих эмуляторов держи в соответствии с `include/p4_display.h` и `p4_hardware.h` |
+| `desktop/console/` | эмулятор приставки для Windows: прошивка из `src/main.cpp` с заглушками железа ESP32-P4 в `pc/`, сценарии `--headless --script`, подробности в `desktop/console/README.md`; `build.ps1` собирает exe и ZIP для раздачи. Заглушки держи в соответствии с `include/p4_display.h` и `p4_hardware.h` |
 | `desktop/night/` | отдельная ПК-сборка Night Visitors |
 | `assets/*_prompts.md` | промты для генерации картинок в ChatGPT (`intro_prompts.md` для заставок, `night_street_prompts.md` для улицы за окошком) |
 | `assets/night/` | картинки улицы из ChatGPT (`street_full.webp` — фон за окошком) |
@@ -47,11 +46,11 @@
 
 ## Что куда и почему
 
-- **Два эмулятора.** `desktop/emulator/` сделан на одном ПК, `desktop/console/` на другом, параллельно.
-  Оба собирают одну и ту же прошивку. На втором ПК владелец пользуется `desktop/console`
-  (`TamagotchiEmulator.exe`, сценарии `--headless --script`); раздавать удобнее ZIP из `desktop/emulator`.
-  Анимации открытия игр (`game_open.h`) подключены в обоих: в `desktop/console` через `pc/p4_display.h`
-  и `emuFrame()` в `console_pc.cpp`. Если меняешь `include/p4_display.h`, поправь заглушки обоих.
+- **Один эмулятор.** Был ещё `desktop/emulator/` (сделан параллельно на другом ПК); 17.12.2026 владелец оставил
+  только `desktop/console` (`TamagotchiEmulator.exe`, в него он и играет), старый удалён (есть в истории git).
+  Анимации открытия игр (`game_open.h`) подключены через `pc/p4_display.h` и `emuFrame()` в `console_pc.cpp`.
+  Если меняешь `include/p4_display.h` или `p4_hardware.h`, поправь заглушки в `desktop/console/pc/`.
+  Инструкция для игроков (клавиши и суть игр) — `desktop/console/README_RU.txt`, в архиве она `README.txt`.
 - **Открытие игр из меню.** Карточка растёт на весь экран, затем своя анимация из `game_open.h`.
   Своя анимация «карточка гаснет», сделанная параллельно на втором ПК, удалена при слиянии: она дублировала эту.
   Новая прокрутка карточек меню (карточки уезжают целиком) осталась.
@@ -118,10 +117,9 @@
 `powershell -ExecutionPolicy Bypass -File desktop\robots\build.ps1 -Run`
 
 Эмулятор всей приставки (нужен только g++ MinGW-w64, например WinLibs из winget):
-`powershell -ExecutionPolicy Bypass -File desktop\emulator\build.ps1 -Run`. Готовый архив для раздачи:
-`desktop\emulator\build\Tamagotchi-Emulator.zip`.
-Второй эмулятор: `powershell -ExecutionPolicy Bypass -File desktop\console\build.ps1 -Run`
-(готовый файл `desktop\console\build\TamagotchiEmulator.exe`).
+`powershell -ExecutionPolicy Bypass -File desktop\console\build.ps1 -Run`. Готовый файл
+`desktop\console\build\TamagotchiEmulator.exe`, архив для раздачи (exe, `sdcard`, README) —
+`desktop\console\build\Tamagotchi-Emulator.zip`.
 
 Публикация прошивки на сайт: сначала собрать `esp32-p4-wifi6-r3`, затем
 `python scripts/publish_firmware.py -m "Что нового: ..."` (с `--push` скрипт ещё и отправит на GitHub).
@@ -132,8 +130,8 @@
 - Host-тесты: `python3 test/host/run.py`. Нужны g++ и библиотеки PlatformIO из сборки `esp32-s3-devkitc-1`;
   рассчитаны на Linux и macOS (sanitizers).
 - Игра про робота: `desktop/robots/autotest.sh "<сценарий>" [кадры]` сохраняет кадры в `desktop/robots/build/shots/`.
-- Эмулятор: `Tamagotchi.exe --script <файл>` проигрывает сценарий (`wait мс`, `press A`, `hold E мс`, `shot имя`, `quit`)
-  и сохраняет снимки экрана (BMP) рядом со сценарием; окно при этом свёрнуто.
+- Эмулятор: `TamagotchiEmulator.exe --headless --data <папка> --script "1000 tap a; 2400 tap down; 4200 dial 1; 7500 shot x.bmp; 8000 quit"`
+  проигрывает сценарий без окна и звука и кладёт снимки (BMP) в папку `--data`; команды — в `desktop/console/README.md`.
 - В Wokwi нет звука, microSD и AS5600 (его заменяет ручка KY-040). Скорость кадров в симуляторе не равна скорости на плате.
 
 ## Правила работы
@@ -141,11 +139,10 @@
 - Ветка по умолчанию `main`. Владелец работает с проектом на нескольких компьютерах:
   в начале работы делай `git pull`, в конце предлагай закоммитить и отправить изменения.
 - Владелец уверенно не работает в терминале: команды запускай сам, а ему давай короткие пошаговые инструкции.
-- Каждую готовую видимую деталь сразу показывай в эмуляторе: пересобери его (`desktop\emulator\build.ps1`),
-  сам проверь по кадрам через `--script` и пришли `desktop\emulator\build\Tamagotchi-Emulator.zip`.
-  К архиву напиши, в какой игре и какими клавишами смотреть изменение. Не копи несколько изменений до конца задачи.
-- Владелец играет во второй эмулятор (`desktop\console\build\TamagotchiEmulator.exe`): после видимого изменения
-  пересобирай оба эмулятора. Проверяй без звука: `TamagotchiEmulator.exe --headless --data <папка> --script "..."`.
+- Каждую готовую видимую деталь сразу показывай в эмуляторе: пересобери его (`desktop\console\build.ps1`),
+  сам проверь по кадрам без звука (`TamagotchiEmulator.exe --headless --data <папка> --script "..."`) и пришли
+  `desktop\console\build\Tamagotchi-Emulator.zip` (или сам exe). К архиву напиши, в какой игре и какими клавишами
+  смотреть изменение. Не копи несколько изменений до конца задачи.
 - Скрипты `scripts/build_*.py` требуют Python с Pillow и numpy. На Windows команда `python` бывает заглушкой
   Microsoft Store: тогда запускай Python по полному пути (на втором ПК `C:\tools\Python312\python`).
 - Отправляй на GitHub (push) только когда владелец попросил.
