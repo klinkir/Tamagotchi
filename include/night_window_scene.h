@@ -1,4 +1,5 @@
-#pragma once
+﻿#pragma once
+#include "night_body_art.h"
 
 namespace NightWindow {
 using NightUI::Box;
@@ -103,12 +104,13 @@ static void frame(GFXcanvas1& c,const Projection& p){
 namespace StreetLife {
 struct Rect { int16_t x,y,w,h; bool has(int px,int py) const{return px>=x&&px<x+w&&py>=y&&py<y+h;} };
 // Lit windows in the street picture; the fourth one has the television.
-static constexpr Rect windows[]={{224,83,16,16},{244,83,21,16},{269,83,16,16},{308,83,25,16},{336,83,17,16},
-                                 {410,77,29,20},{412,133,27,17}};
-constexpr int windowCount=sizeof(windows)/sizeof(windows[0]),tvWindow=3;
-static constexpr Rect doorLamp={271,121,33,8};
-constexpr int dripX=177,dripTop=213,dripGround=307;     // The pipe's end and the pavement under it.
-constexpr int ratY=305,ratFrom=50,ratTo=440;             // The pavement the rat runs along.
+// The street is drawn in outline (assets/night/street_full.webp): a lit window gets a dim
+// glow of dots inside its frame, a dark one stays black. The second one has the television.
+static constexpr Rect windows[]={{43,14,52,40},{43,86,52,30},{43,160,52,30},{363,157,22,26},{418,157,22,26}};
+constexpr int windowCount=sizeof(windows)/sizeof(windows[0]),tvWindow=1;
+static constexpr Rect doorLamp={0,0,0,0};                // No lamp over a door in this street.
+constexpr int dripX=459,dripTop=192,dripGround=303;     // The drainpipe's end and the pavement under it.
+constexpr int ratY=306,ratFrom=50,ratTo=440;             // The pavement the rat runs along.
 
 static uint32_t hash(uint32_t a,uint32_t b){
  uint32_t h=a*0x9E3779B1u^(b+0x7F4A7C15u)*0x85EBCA77u;
@@ -122,13 +124,22 @@ struct State {
  struct Dot { int16_t x,y; bool light; } dots[24];
  int dotCount=0;
  void dot(int x,int y,bool light){if(dotCount<24)dots[dotCount++]={int16_t(x),int16_t(y),light};}
- // A car going by out of sight: its headlights sweep along the street, a lit band.
- bool sweep=false;float sweepX=0;
- // Someone walking past on the far pavement, now and then.
- bool walker=false;float walkerX=0;int8_t walkerDir=1;float walkerStep=0;uint8_t walkerKind=0;
+ // People: someone walking past now and then, and two standing by the steps on the left,
+ // talking, one of them smoking.
+ struct Figure {
+  float x=0,stride=0;       // stride: the walking swing, -1..1 (0 standing).
+  float arm=0;              // 0 arms down .. 1 a hand raised to the face.
+  int8_t dir=1;uint8_t kind=0;   // kind 0 a hat, 1 bare head, 2 an umbrella.
+ } figures[3];
+ int figureCount=0;
+ bool ember=false;int16_t emberX=0,emberY=0;   // The cigarette's glow, bright while drawing on it.
+ // A car along the road, its headlights lighting the road ahead.
+ bool car=false;float carX=0;int8_t carDir=1;int16_t carGround=0;
 };
-constexpr int sweepWidth=110;             // The headlights' band, street pixels.
-constexpr int walkerFeet=306,walkerFrom=-30,walkerTo=510;
+constexpr float figureSize=.62f;           // To the street's doors.
+constexpr int figureFeet=306,walkerFrom=-30,walkerTo=510;
+constexpr int smokerX=78;                  // The two talking by the steps of the house on the left.
+constexpr int nearLane=342,farLane=326;    // Where the cars' wheels touch the road.
 
 static void at(State& s,uint32_t t){
  // Every window keeps its own slow clock; at each tick it is mostly lit, sometimes dark.
@@ -141,7 +152,7 @@ static void at(State& s,uint32_t t){
  const uint32_t lampSlot=t/7300,lampAt=t%7300;
  s.lampOn=!(hash(7,lampSlot)%3==0&&(lampAt<60||(lampAt>=130&&lampAt<210)));
  s.dotCount=0;
- if(s.lampOn){
+ if(s.lampOn&&doorLamp.w>0){
   // Two moths round the lamp, wings flicking.
   for(int m=0;m<2;++m){
    const float a=t*(m?.0031f:.0024f)+m*2.1f;
@@ -177,33 +188,63 @@ static void at(State& s,uint32_t t){
   s.dot(x+2*dir,ratY-2,false);                                // Ear.
   for(int k=4;k<=6;++k)s.dot(x-k*dir,ratY+(k==6&&step?-1:0),false); // Tail.
  }
- // Headlights: about every quarter minute a car passes the end of the street.
- const uint32_t carSlot=t/13000,carAt=t%13000;
- if(hash(21,carSlot)%3!=0&&carAt<1700){
+ // A car now and then, not hurrying: about five seconds across, each way in its own lane.
+ const uint32_t carSlot=t/9000,carAt=t%9000;
+ if(hash(21,carSlot)%5<3&&carAt<6500){
   const bool back=hash(22,carSlot)&1;
-  const float f=carAt/1700.0f;
-  s.sweep=true;s.sweepX=back?560-f*720:-160+f*720;
+  const float f=carAt/6500.0f;
+  s.car=true;s.carDir=back?-1:1;s.carGround=back?farLane:nearLane;
+  s.carX=back?680-f*840:-160+f*840;
+ }
+ s.figureCount=0;
+ // Two by the steps of the house on the left, facing each other. The smoker lifts the
+ // cigarette every few seconds; the other one shifts and now and then gestures.
+ {
+  const uint32_t puff=t%6800;
+  const float lift=puff<500?NightUI::ease(puff/500.0f):puff<1700?1:puff<2200?1-NightUI::ease((puff-1700)/500.0f):0;
+  auto& smoker=s.figures[s.figureCount++];
+  smoker.x=smokerX;smoker.dir=1;smoker.kind=0;smoker.arm=lift;
+  s.ember=true;s.emberX=int16_t(smokerX+lroundf(5*figureSize+lift*2));
+  s.emberY=int16_t(figureFeet-lroundf((44+lift*18)*figureSize));
+  // The smoke: a few dots drifting up after each draw.
+  if(puff>2000&&puff<4600){
+   const float k=(puff-2000)/2600.0f;
+   for(int i=0;i<3;++i){
+    const float r=k-i*.12f;if(r<0)continue;
+    s.dot(int(lroundf(smokerX+2+sinf(r*7+i)*3+r*6)),int(lroundf(figureFeet-74*figureSize-r*30)),((t/120+i)&1)!=0);
+   }
+  }
+  auto& other=s.figures[s.figureCount++];
+  const uint32_t talk=(t+2300)%9100;
+  other.x=smokerX+19;other.dir=-1;other.kind=1;
+  other.arm=talk<1200?.45f*sinf(talk/1200.0f*3.1416f):0;
+  other.stride=talk>5000&&talk<5600?.15f*sinf((talk-5000)/600.0f*6.2832f):0;   // Shifts his weight.
  }
  // A passer-by: unhurried, crossing the whole street in about eleven seconds.
  const uint32_t walkSlot=t/19000,walkAt=t%19000;
  if(hash(31,walkSlot)%4!=0&&walkAt<11000){
   const bool back=hash(32,walkSlot)&1;
   const float f=walkAt/11000.0f;
-  s.walker=true;s.walkerDir=back?-1:1;
-  s.walkerX=back?walkerTo-f*(walkerTo-walkerFrom):walkerFrom+f*(walkerTo-walkerFrom);
-  s.walkerStep=walkAt*.0055f;
-  s.walkerKind=hash(33,walkSlot)%3;
+  auto& w=s.figures[s.figureCount++];
+  w.dir=back?-1:1;
+  w.x=back?walkerTo-f*(walkerTo-walkerFrom):walkerFrom+f*(walkerTo-walkerFrom);
+  w.stride=sinf(walkAt*.0055f*6.2832f);
+  w.kind=hash(33,walkSlot)%3;
  }
 }
 
-// The passer-by, in street pixels: a dark figure with a thin lit edge so it reads against
-// both the dark wall and the lit door. kind 0 a hat, 1 bare head, 2 an umbrella.
-static bool walkerPixel(const State& s,int x,int y,bool& light){
- const float dx=x-s.walkerX;
- if(dx<-26||dx>26)return false;
- const float stride=sinf(s.walkerStep*6.2832f);
+// The street is drawn in dotted outline, so the people and cars are too: a dark shape that
+// hides what is behind it, edged with a checker of dots. Nothing solid white but small lights.
+static bool dotted(int x,int y){return ((x+y)&1)==0;}
+
+// A person, in street pixels. Worked out at full size, then shrunk to the street round the feet.
+static bool figurePixel(const State::Figure& f,int x,int y,bool& light){
+ if(fabsf(x-f.x)>26*figureSize)return false;
+ const float dx=(x-f.x)/figureSize;
+ const float py0=figureFeet-(figureFeet-y)/figureSize;
+ const float stride=f.stride;
  const int bob=int(lroundf(fabsf(stride)*2));
- const int feet=walkerFeet,hip=feet-30-bob,shoulder=hip-34,head=shoulder-9;
+ const int feet=figureFeet,hip=feet-30-bob,shoulder=hip-34,head=shoulder-9;
  const auto inside=[&](float px,float py)->bool{
   // Legs: two swinging strokes from the hip.
   for(const float side:{-1.0f,1.0f}){
@@ -212,25 +253,78 @@ static bool walkerPixel(const State& s,int x,int y,bool& light){
   }
   // The coat: wider at the hem.
   if(py>=shoulder&&py<hip+6){const float half=8+(py-shoulder)*.12f;if(fabsf(px)<=half)return true;}
-  // Arms swing opposite the legs.
+  // Arms swing opposite the legs; the front one can come up to the face.
   for(const float side:{-1.0f,1.0f}){
-   const float t=(py-shoulder-2)/30.0f;
-   if(t>=0&&t<=1&&fabsf(px-side*(9+t*2)+side*stride*6*t)<=2)return true;
+   const bool front=side==f.dir;
+   const float raise=front?f.arm:0;
+   const float t=(py-shoulder-2)/(30.0f-raise*22);
+   const float reach=front?raise*6:0;
+   if(t>=0&&t<=1&&fabsf(px-side*(9+t*2)+side*stride*6*t-side*reach*t)<=2)return true;
   }
   // Head.
-  if((px)*(px)+(py-head)*(py-head)<=7*7)return true;
-  if(s.walkerKind==0&&py>=head-10&&py<=head-4&&fabsf(px)<=(py>=head-6?11:6))return true;   // Hat.
-  if(s.walkerKind==2){
+  if(px*px+(py-head)*(py-head)<=7*7)return true;
+  if(f.kind==0&&py>=head-10&&py<=head-4&&fabsf(px)<=(py>=head-6?11:6))return true;   // Hat.
+  if(f.kind==2){
    // An umbrella held over the head.
    const float top=head-30;
    if(py>=top&&py<=top+12&&(px*px)/(26.0f*26)+((py-top-12)*(py-top-12))/(12.0f*12)<=1)return true;
-   if(fabsf(px-s.walkerDir*1)<=1&&py>top+12&&py<shoulder)return true;
+   if(fabsf(px-f.dir)<=1&&py>top+12&&py<shoulder)return true;
   }
   return false;
  };
- if(!inside(dx,y))return false;
- // A one-pixel rim on the side the door lamp lights.
- light=!inside(dx-2,y);
+ if(!inside(dx,py0))return false;
+ const float step=1/figureSize;
+ const bool edge=!inside(dx-step,py0)||!inside(dx+step,py0)||!inside(dx,py0-step)||!inside(dx,py0+step);
+ light=edge&&dotted(x,y);
+ return true;
+}
+
+// A saloon car from the side, in street pixels, sized against the people (a person is about
+// 80 units tall at full size, the car 4.7 m long and 1.45 m high to their 1.8 m): bonnet,
+// cabin with two windows, boot, wheels in their arches. Dark like the people, but its glass
+// glints, a trim line runs along the side, and the lights and the beam on the road show it.
+static float carSize(const State& s){return s.carGround==nearLane?.78f:.64f;}
+static bool carPixel(const State& s,int x,int y,bool& light){
+ const float size=carSize(s);
+ const float u=(x-s.carX)*s.carDir/size,v=(s.carGround-y)/size;
+ if(u<-110||u>200||v<-2||v>64)return false;
+ const auto wheel=[](float a,float b,float r)->bool{
+  for(const float w:{-66.0f,68.0f})if((a-w)*(a-w)+(b-15)*(b-15)<=r*r)return true;
+  return false;
+ };
+ const auto cabin=[](float a,float b)->bool{
+  return b>34&&b<=60&&a<=40-(b-34)*1.2f&&a>=-62+(b-34)*.85f;
+ };
+ const auto inside=[&](float a,float b)->bool{
+  if(wheel(a,b,15))return true;                                       // Tyres.
+  if(wheel(a,b,18))return false;                                      // Arches.
+  if(b>=7&&b<=34&&a>=-104&&a<=104){                                   // Body, rounded ends.
+   if(a>98&&b>30)return false;
+   if(a<-100&&b>32)return false;
+   return true;
+  }
+  return cabin(a,b);
+ };
+ // Lights: a bright headlight, a dimmer tail light.
+ if(u>=99&&u<=104&&v>=25&&v<=30){light=true;return true;}
+ if(u>=-104&&u<=-100&&v>=26&&v<=31){light=dotted(x,y);return true;}
+ if(!inside(u,v)){
+  // The beam: a cone of dots on the road ahead.
+  if(u>104&&u<200&&v>=0&&v<=28-(u-104)*.2f&&v>=22-(u-104)*.25f){
+   light=dotted(x,y)&&(x+y*2)%3==0;return true;
+  }
+  return false;
+ }
+ const float step=1/size;
+ const bool edge=!inside(u-step,v)||!inside(u+step,v)||!inside(u,v-step)||!inside(u,v+step);
+ if(edge){light=dotted(x,y);return true;}
+ // Glass: the cabin inset, split by the middle pillar, glinting with sparse dots.
+ if(cabin(u,v)&&v>=38&&v<=57&&cabin(u+4,v)&&cabin(u-4,v)&&fabsf(u+12)>3){
+  light=(x+y*3)%5==0&&dotted(x,y);return true;
+ }
+ if(fabsf(v-24)<.6f*step&&!wheel(u,v,20)){light=dotted(x,y);return true;}   // Trim line.
+ if(wheel(u,v,4)){light=dotted(x,y);return true;}                          // Hubs.
+ light=false;
  return true;
 }
 }
@@ -239,7 +333,7 @@ static bool walkerPixel(const State& s,int x,int y,bool& light){
 // every side), so even the furthest look round the window stays inside it.
 // The street's four tones as dither levels out of 16: dimmer than the picture, so it reads
 // as a street at night and the pale guest stands out in front of it.
-static constexpr uint8_t streetTone[4]={0,1,4,7};
+static constexpr uint8_t streetTone[4]={0,2,5,8};   // 8: the outlines as a checker of dots.
 
 static void street(GFXcanvas1& c,Box hole,const Projection& p,uint32_t now){
  static constexpr uint8_t bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
@@ -264,22 +358,23 @@ static void street(GFXcanvas1& c,Box hole,const Projection& p,uint32_t now){
   const bool lampRow=!life.lampOn&&sy>=StreetLife::doorLamp.y&&sy<StreetLife::doorLamp.y+StreetLife::doorLamp.h;
   for(int x=left;x<right;++x){
    const int fx=xMap[x],sx=fx/S;
-   int tone=(source[fx>>2]>>(6-2*(fx&3)))&3;
-   if(life.sweep){
-    // The headlights brighten the street a tone, two in the middle of the beam.
-    const float d=fabsf(sx-life.sweepX);
-    if(d<StreetLife::sweepWidth/2)tone=min(3,tone+(d<StreetLife::sweepWidth/6?2:1));
-   }
+   const int tone=(source[fx>>2]>>(6-2*(fx&3)))&3;
    bool light=threshold[x&3]<streetTone[tone];
    for(int k=0;k<nearCount;++k){
     const auto& w=StreetLife::windows[near[k]];
     if(sx<w.x||sx>=w.x+w.w)continue;
-    if(!life.windowOn[near[k]])light=false;
-    else if(near[k]==StreetLife::tvWindow&&life.tvBright)light=tone>=2&&((x+y)&1)==0;
+    if(tone||!life.windowOn[near[k]])continue;
+    // A lit window: sparse dots inside, the television flickering brighter.
+    const int glow=near[k]==StreetLife::tvWindow?(life.tvBright?5:1):2;
+    light=threshold[x&3]<glow;
    }
    if(lampRow&&StreetLife::doorLamp.has(sx,sy))light=false;
-   bool rim;
-   if(life.walker&&StreetLife::walkerPixel(life,sx,sy,rim))light=rim;
+   // People on the pavement, then a car in front of them on the road.
+   bool lit;
+   for(int k=0;k<life.figureCount;++k)
+    if(StreetLife::figurePixel(life.figures[k],sx,sy,lit)){light=lit;break;}
+   if(life.ember&&sx==life.emberX&&sy==life.emberY)light=true;
+   if(life.car&&StreetLife::carPixel(life,sx,sy,lit))light=lit;
    writeBit(row,x,light);
   }
  }
@@ -614,15 +709,25 @@ static void flap(GFXcanvas1& c,const Projection& near,int shutter,int shake,Box 
 // bounce. The bottom stays put, as if they were standing on it.
 static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip,float t,
                         uint8_t mouthLevel,float seed,const NightFace::Patch* lids=nullptr,
-                        const NightFace::Patch* mouth=nullptr,bool repeatFoot=false,bool tileFoot=false){
+                        const NightFace::Patch* mouth=nullptr,bool repeatFoot=false,bool tileFoot=false,
+                        int parts=-1){
  const int w=box.r-box.l,h=box.b-box.t;
  if(w<=0||h<=0)return;
  constexpr float tau=6.2831853f;
+ // A steady rocking from side to side, like in the owner's sample video: the sine is
+ // flattened at its ends so the figure leans, holds a beat, and swings across.
+ const float rock=sinf(t*tau/1900+seed*1.7f);
+ const float swayPhase=copysignf(powf(fabsf(rock),.55f),rock);
  const float breath=sinf(t*tau/1300+seed);
- const float stretch=.014f*breath+.01f*mouthLevel;
+ // A little dip each time it swings through the middle.
+ const float stretch=.014f*breath+.01f*mouthLevel-.008f*(1-fabsf(swayPhase));
  const float height=h*(1+stretch),width=w*(1-.7f*stretch);
  const float top=box.b-height,center=(box.l+box.r)*.5f;
- const float swayPhase=sinf(t*tau/2100+seed*1.7f);
+ // Regular guests have their face as its own layer (eyes and mouth): it slides over the head
+ // further than the head itself sways, so the head seems to turn.
+ const NightFace::Patch* faceLayer=parts>=0&&NightFace::faceLayers[parts].bits?&NightFace::faceLayers[parts]:nullptr;
+ const NightFace::Patch* faceHole=parts>=0&&NightFace::faceHoles[parts].bits?&NightFace::faceHoles[parts]:nullptr;
+ const int faceShift=int(lroundf(swayPhase*s.w*.018f));
  const int stride=(s.w+7)/8;
  // The portraits end at the chest. Below that the body carries on down to the bottom of
  // the window in the outline of its lowest row, shaded column by column as light as the
@@ -636,8 +741,12 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
   if(any)break;
   --foot;
  }
+ // A guest with a drawn body (NightBody) has it as its own sprite glued under the
+ // portrait's last row of figure.
+ const NightBody::Body* body=parts>=0&&NightBody::bodies[parts].bits?&NightBody::bodies[parts]:nullptr;
  // Painted portraits often end in a light cut line; the shaded body starts above it.
- if(!repeatFoot&&!tileFoot)foot=max(0,foot-3);
+ if(body)foot=body->top-1;
+ else if(!repeatFoot&&!tileFoot)foot=max(0,foot-3);
  const float bodyEnd=top+(foot+1)*height/s.h;
  const auto inFigure=[&](int x,int y){return x>=0&&x<s.w&&(!s.mask||NightUI::pixelBit(s.mask,stride,x,y));};
  // A picture cut straight across wide clothes (a coat, a sweater) carries on as that cloth;
@@ -648,7 +757,7 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
  const int n=min(s.w,256);
  int from=n,to=-1;                       // The body's span in its lowest row.
  // A picture cut off straight across its clothes just carries on: its last rows repeat.
- if(bodyEnd<t1&&!repeatFoot&&!tileFoot){
+ if(bodyEnd<t1&&!repeatFoot&&!tileFoot&&!body){
   constexpr int band=12;
   static uint16_t lit[256],seen[256];
   for(int x=0;x<n;++x){
@@ -667,18 +776,33 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
    shade[x]=uint8_t(lroundf((m?16.0f*l/m:8)*(.45f+.55f*round)));
   }
  }
+ // The whole figure leans a little after the head, so the body moves on its own.
+ const float bodySway=w*.01f*sinf(t*tau/1900+seed*1.7f-.9f);
+ const int bodyStride=body?(body->w+7)/8:0;
  for(int dy=t0;dy<t1;++dy){
   const bool below=dy>=bodyEnd;
   const float u=below?1:(dy-top)/height;   // 0 at the top of the figure, 1 at its foot.
   const float loose=1-u;
-  const float sway=w*(.009f*swayPhase*loose*sqrtf(loose)+
+  const float sway=w*(.028f*swayPhase*loose*sqrtf(loose)+
       .003f*sinf(t*tau/430-u*5+seed)*loose);
   const float rowWidth=width*(1+.008f*sinf(t*tau/700-u*6+seed));
-  const float left=center-rowWidth*.5f+sway;
+  const float left=center-rowWidth*.5f+sway+bodySway;
   const int sy=below?foot:min(s.h-1,int(u*s.h));
   const int l=max(int(ceilf(left)),clip.l),r=min(int(left+rowWidth),clip.r);
   for(int dx=l;dx<r;++dx){
    const int sx=min(s.w-1,int((dx-left)*s.w/rowWidth));
+   if(below&&body){
+    // The drawn body, in the portrait's scale; past its end its last rows carry on down.
+    const int k=int((dy-bodyEnd)*s.h/height);
+    const int by=k<body->h?k:body->h-1-((k/3)&1);
+    const int bx=min(body->w-1,sx*body->w/s.w);
+    if(!NightUI::pixelBit(body->mask,bodyStride,bx,by))continue;
+    const float deep=t1>bodyEnd?(dy-bodyEnd)/(t1-bodyEnd):0;
+    bool white=NightUI::pixelBit(body->bits,bodyStride,bx,by);
+    if(white&&!dither(bx,foot+k,int(16*(1-.45f*deep)+.5f)))white=false;
+    c.drawPixel(dx,dy,white);
+    continue;
+   }
    if(below&&(repeatFoot||tileFoot)){
     constexpr int band=10;
     const int ry=repeatFoot?max(0,foot-1-(int(dy-bodyEnd)&1)):max(0,foot-band+int(dy-bodyEnd)%band);
@@ -688,23 +812,33 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
    }
    if(below){
     if(sx<from||sx>to)continue;
-    // The picture's last band fades into the shaded body over the first rows, so there is
-    // no seam, and the body darkens as it goes down into the shadow under the window.
-    constexpr int band=10,fade=16;
-    const int k=int(dy-bodyEnd);
-    if(k<fade&&dither(dx,dy,16-16*k/fade)){
-     const int ry=max(0,foot-band+k%band);
-     if(inFigure(sx,ry)){c.drawPixel(dx,dy,NightUI::pixelBit(s.bits,stride,sx,ry));continue;}
-    }
+    // The clothes carry on: the picture's last rows drawn on downwards, in the picture's own
+    // pixels (so up close it is as blocky as the portrait), darkening as it goes down into
+    // the shadow under the window.
+    const float under=(dy-bodyEnd)*s.h/height;          // Picture rows under the foot.
+    const int k=int(under);
+    const int ry=max(0,foot-1-((k/3)&1));
+    const float deep=t1>bodyEnd?(dy-bodyEnd)/(t1-bodyEnd):0;
     const int edge=max(2,s.w/40);
     const bool rim=sx<from+edge||sx>to-edge;
-    const float deep=t1>bodyEnd?(dy-bodyEnd)/(t1-bodyEnd):0;
-    c.drawPixel(dx,dy,!rim&&dither(dx,dy,int(shade[sx]*(1-.55f*deep)+.5f)));
+    bool white=inFigure(sx,ry)?NightUI::pixelBit(s.bits,stride,sx,ry):dither(sx,foot+k,shade[sx]);
+    if(white&&!dither(sx,foot+k,int(16*(1-.6f*deep)+.5f)))white=false;
+    c.drawPixel(dx,dy,white&&!rim);
     continue;
    }
    if(!inFigure(sx,sy))continue;
-   bool white=NightUI::pixelBit(s.bits,stride,sx,sy);
-   if((lids&&NightFace::changes(*lids,sx,sy))||(mouth&&NightFace::changes(*mouth,sx,sy)))white=!white;
+   int fx=sx;   // Where in the picture this pixel's face comes from.
+   if(faceLayer){
+    const int from=sx-faceShift;
+    if(from>=0&&from<s.w&&NightFace::changes(*faceLayer,from,sy))fx=from;
+    else fx=-1;
+   }
+   bool white;
+   if(fx<0)white=NightUI::pixelBit(s.bits,stride,sx,sy)!=(faceHole&&NightFace::changes(*faceHole,sx,sy));
+   else{
+    white=NightUI::pixelBit(s.bits,stride,fx,sy);
+    if((lids&&NightFace::changes(*lids,fx,sy))||(mouth&&NightFace::changes(*mouth,fx,sy)))white=!white;
+   }
    c.drawPixel(dx,dy,white);
   }
  }
@@ -946,11 +1080,13 @@ static Projection farProjection(float zoom,float lookX,float lookY,float close){
 // The street is well behind the guest: smaller than he is, and it slides less when the
 // doorkeeper looks round (parallax), so the guest stands in front of it, not on it.
 constexpr float streetDepth=.72f,streetParallax=.45f;
+constexpr float closeStreetY=107;   // Close up: the eye line on the screen, behind the guest.
+constexpr float streetEyeY=140;     // Eye level in the street: a little under the door tops, so the window feels at street level.
 static Projection streetProjection(float zoom,float lookX,float lookY,float close){
  const Projection guest=farProjection(zoom,lookX,lookY,close);
  const float reachY=lookY*(lookY>0?outsideReachDown:outsideReachUp);
- return centered(guest.scale*streetDepth,160+lookX*outsideReachX*streetParallax,110+reachY*streetParallax,
-                 160,mix(110,closeOutsideY,close));
+ return centered(guest.scale*streetDepth,160+lookX*outsideReachX*streetParallax,streetEyeY+reachY*streetParallax,
+                 160,mix(110,closeStreetY,close));
 }
 
 // The hatch's face as the player sees it closed: painted steel with the shift's rule in a ring.
@@ -1116,7 +1252,8 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
   // The two-headed guest's sweater carries on as knit; the others get the shaded body.
   constexpr uint8_t twoHeads=12;
   jellySprite(c,art,guest,clip,visit.age,face.mouthLevel,visit.id*1.37f,
-         NightUI::visitorLids(visit.id,face),NightUI::visitorMouth(visit.id,face),false,visit.id==twoHeads);
+         NightUI::visitorLids(visit.id,face),NightUI::visitorMouth(visit.id,face),false,visit.id==twoHeads,
+         visit.id);
  }
  hatch(c,visit,near,shake,clip,close);
  finish();

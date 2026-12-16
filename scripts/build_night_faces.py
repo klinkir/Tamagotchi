@@ -121,6 +121,115 @@ def speech(image, visitor, half=False):
             draw.line((38, 67, 49, 54), fill=1, width=4)
 
 
+# The mouth at rest is redrawn now and then, like a hand-drawn cartoon: the same mouth
+# bent three ways (a wider smile, pressed and drooping, one corner up). Each variant moves
+# the pixels round the mouth by a smooth field that fades to nothing at the box's edge.
+IDLE_MOUTHS = 3
+
+
+def idle_mouth(gray, visitor, variant):
+    h_img, w_img = gray.shape
+    ys, xs = np.mgrid[0:h_img, 0:w_img].astype(np.float64)
+    dx = np.zeros_like(xs)
+    dy = np.zeros_like(ys)
+    for cx, cy, w, h in MOUTHS[visitor - 1]:
+        hw, hh = w / 2 + 7, h / 2 + 8
+        rx, ry = (xs - cx) / hw, (ys - cy) / hh
+        win = np.clip(1 - np.abs(rx) ** 4, 0, 1) * np.clip(1 - ry ** 2, 0, 1)
+        u = np.clip((xs - cx) / (w / 2), -1.3, 1.3)
+        a = max(2.0, h * .26)
+        if variant == 0:      # Corners up, a touch wider.
+            dy += -a * u * u * win
+            dx += .1 * (xs - cx) * win
+        elif variant == 1:    # Lips pressed: narrower, corners down.
+            dy += .7 * a * u * u * win
+            dx += -.12 * (xs - cx) * win
+        else:                 # A smirk: one corner up, the mouth pulled to that side.
+            dy += -1.3 * a * np.maximum(u, 0) ** 2 * win
+            dx += 1.2 * win
+    # Inverse mapping with bilinear sampling of the grey picture, then the same threshold.
+    sx = np.clip(xs - dx, 0, w_img - 1.001)
+    sy = np.clip(ys - dy, 0, h_img - 1.001)
+    x0, y0 = sx.astype(int), sy.astype(int)
+    fx, fy = sx - x0, sy - y0
+    g = (gray[y0, x0] * (1 - fx) * (1 - fy) + gray[y0, x0 + 1] * fx * (1 - fy)
+         + gray[y0 + 1, x0] * (1 - fx) * fy + gray[y0 + 1, x0 + 1] * fx * fy)
+    return g >= 128
+
+
+def idle_patches(out):
+    rows = []
+    for visitor in range(1, 26):
+        rgba = Image.open(ART / f'portrait{visitor}.png').convert('RGBA')
+        gray = np.asarray(rgba.convert('L'), dtype=np.float64)
+        base = gray >= 128
+        opaque = np.asarray(rgba.getchannel('A')) >= 128
+        patches = []
+        for variant in range(IDLE_MOUTHS):
+            delta = (idle_mouth(gray, visitor, variant) ^ base) & opaque
+            ys, xs = np.nonzero(delta)
+            if not len(xs):
+                patches.append('{}')
+                continue
+            x, y, r, b = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+            symbol = f'idle{variant}_{visitor}'
+            packed_rows(out, symbol, delta[y:b, x:r])
+            patches.append(f'{{{x},{y},{r-x},{b-y},{symbol}}}')
+        rows.append(' {' + ','.join(patches) + '},\n')
+    out.write(f'static constexpr uint8_t idleMouths = {IDLE_MOUTHS};\n')
+    out.write(f'static constexpr Patch idlePatches[25][{IDLE_MOUTHS}] = {{\n' + ''.join(rows) + '};\n')
+
+
+# The face as its own layer, like the cut-out parts in the owner's sample video: the eyes and
+# the mouth (with room for the redrawn mouths) lifted off the head, and the head under them
+# filled with the skin round each hole. The game slides the face over the head as it sways.
+def face_layer(visitor, base, opaque):
+    size = (base.shape[1], base.shape[0])
+    shapes = []
+    for l, t, r, b in EYES[visitor - 1]:
+        shape = Image.new('L', size)
+        if visitor == 3:
+            ImageDraw.Draw(shape).polygon(CYCLOPS_EYE, fill=255)
+        ImageDraw.Draw(shape).ellipse((l - 2, t - 2, r + 2, b + 2), fill=255)
+        shapes.append(shape)
+    for cx, cy, w, h in MOUTHS[visitor - 1]:
+        shape = Image.new('L', size)
+        ImageDraw.Draw(shape).rectangle((cx - w / 2 - 7, cy - h / 2 - 8, cx + w / 2 + 7, cy + h / 2 + 8), fill=255)
+        shapes.append(shape)
+    face = np.zeros(base.shape, bool)
+    for shape in shapes:
+        face |= np.asarray(shape) >= 128
+    face &= opaque
+    # Fill each hole with the commoner colour in a ring round it.
+    filled = base.copy()
+    for shape in shapes:
+        part = (np.asarray(shape) >= 128) & opaque
+        grown = np.asarray(shape.filter(ImageFilter.MaxFilter(9))) >= 128
+        ring = grown & ~face & opaque
+        filled[part] = base[ring].mean() >= .5 if ring.any() else True
+    return face, filled
+
+
+def face_layers(out):
+    masks, holes = [], []
+    for visitor in range(1, 26):
+        rgba = Image.open(ART / f'portrait{visitor}.png').convert('RGBA')
+        base = np.asarray(rgba.convert('L')) >= 128
+        opaque = np.asarray(rgba.getchannel('A')) >= 128
+        face, filled = face_layer(visitor, base, opaque)
+        for name, pixels, rows in [('face', face, masks), ('hole', base ^ filled, holes)]:
+            ys, xs = np.nonzero(pixels)
+            if not len(xs):
+                rows.append('{}')
+                continue
+            x, y, r, b = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+            symbol = f'{name}Layer{visitor}'
+            packed_rows(out, symbol, pixels[y:b, x:r])
+            rows.append(f'{{{x},{y},{r-x},{b-y},{symbol}}}')
+    out.write('static constexpr Patch faceLayers[25] = {\n ' + ','.join(masks) + '\n};\n')
+    out.write('static constexpr Patch faceHoles[25] = {\n ' + ','.join(holes) + '\n};\n')
+
+
 def packed_rows(out, symbol, pixels):
     out.write(f'static const uint8_t {symbol}[] = {{\n')
     for line in np.packbits(pixels, axis=1):
@@ -201,5 +310,7 @@ if __name__ == '__main__':
         out.write('// Generated by scripts/build_night_faces.py.\n#pragma once\n')
         out.write('namespace NightFace {\n')
         facial_patches(out)
+        idle_patches(out)
+        face_layers(out)
         voice_envelopes(out)
         out.write('}\n')
