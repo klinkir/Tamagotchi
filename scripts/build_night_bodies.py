@@ -19,15 +19,27 @@ SRC = ROOT / 'assets/night/bodies'
 ART = ROOT / 'game_ready/night_visitors'
 OUT = ROOT / 'include/night_body_art.h'
 BLOCK = 4
+CLOSE = 7  # Gaps in an outline up to about this wide (portrait pixels) do not let the outside in.
 
 
 def figure_mask(white):
-    """Opaque where the figure is: its white grown a little, with the outside flood-filled away."""
-    grown = Image.fromarray((white * 255).astype('uint8')).filter(ImageFilter.MaxFilter(5))
-    padded = Image.new('L', (grown.width + 2, grown.height + 2))
-    padded.paste(grown, (1, 1))
+    """Opaque where the figure is: its white grown a little, with the outside flood-filled away.
+
+    The fill comes in from the sides only. The body's top meets the portrait and its bottom is cut
+    off by the picture (the game carries the last rows on down), so a fill that came in through the
+    bottom would run up into dark clothing and leave it see-through."""
+    figure = Image.fromarray((white * 255).astype('uint8'))
+    grown = np.asarray(figure.filter(ImageFilter.MaxFilter(5))) > 0
+    # Dark suits are outlined in dotted lines: the fill runs on the figure grown wider, so it
+    # cannot slip through the gaps, and the outside it finds then widens back up to the figure.
+    closed = figure.filter(ImageFilter.MaxFilter(CLOSE))
+    padded = Image.new('L', (closed.width + 2, closed.height))
+    padded.paste(closed, (1, 0))
     ImageDraw.floodfill(padded, (0, 0), 128)
-    return np.asarray(padded)[1:-1, 1:-1] != 128
+    ImageDraw.floodfill(padded, (padded.width - 1, 0), 128)
+    outside = Image.fromarray(((np.asarray(padded)[:, 1:-1] == 128) * 255).astype('uint8'))
+    outside = np.asarray(outside.filter(ImageFilter.MaxFilter(CLOSE))) > 0
+    return ~(outside & ~grown)
 
 
 def packed(out, symbol, pixels):
