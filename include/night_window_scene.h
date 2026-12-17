@@ -494,6 +494,26 @@ static void angryFist(GFXcanvas1& c,const Night::Visit& v,const Projection& near
  sprite(c,art,at.l+(phase<35?3:0)+shake,at.t,at.r-at.l,at.b-at.t);
 }
 
+// The hard knocks' blows: short thick strokes bursting out on the closed hatch where each
+// blow lands (a different spot every time), the way comics draw a bang.
+constexpr int hardHits[5]={0,110,220,330,440};
+static void knockMarks(GFXcanvas1& c,const Night::Visit& v,const Projection& near){
+ const uint32_t since=v.age-v.knockAt;
+ static const int16_t spots[5][2]={{118,98},{214,122},{150,138},{232,92},{96,130}};
+ for(int k=0;k<5;++k){
+  if(since<uint32_t(hardHits[k])||since>=uint32_t(hardHits[k]+150))continue;
+  const float t=float(since-hardHits[k])/150;
+  const int i=(k+v.serial)%5;
+  const int x=near.x(spots[i][0]),y=near.y(spots[i][1]);
+  const float s=near.scale,r0=(5+5*t)*s,r1=(13+9*t)*s;
+  for(int a=0;a<8;++a){
+   const float ang=a*.785398f+.3f*(k&1),ux=cosf(ang),uy=sinf(ang);
+   const int ax=x+int(ux*r0),ay=y+int(uy*r0),bx=x+int(ux*r1),by=y+int(uy*r1);
+   for(int d=-1;d<=1;++d){c.drawLine(ax+d,ay,bx+d,by,0);c.drawLine(ax,ay+d,bx,by+d,0);}
+  }
+ }
+}
+
 static Box guestBox(const Placement& guest,const NightArt::Sprite& art,const Projection& outside){
  const float shape=min(145.0f/art.h,166.0f/art.w)*guestNear;
  const int height=lroundf(art.h*shape*outside.scale),width=lroundf(art.w*shape*outside.scale);
@@ -750,6 +770,58 @@ static constexpr Limb limbs[]={
  {16,14,10,56,64,46,66},{16,68,10,100,64,86,66},          // 17: eyes on stalks.
 };
 
+// An evil double's tell, in portrait pixels: drawn over the face so it moves with it. Placed
+// from the guest's eyes and mouth (the blink and talk patches). white is the picture's pixel;
+// returns it as the double shows it.
+static bool impostorPixel(int guest,int mark,int x,int y,bool white){
+ const NightFace::Patch& e=NightFace::patches[guest][0];
+ const NightFace::Patch& m=NightFace::patches[guest][1];
+ if(!e.bits&&(mark==Night::Scar||mark==Night::ThirdEye))mark=mark==Night::Scar?Night::Stitches:Night::Fangs;
+ switch(mark){
+  case Night::Fangs:{
+   // Two long pointed teeth hanging over the lower lip, outlined dark.
+   const float y0=m.y+m.h*.45f,length=max(9.0f,m.h*1.1f),gap=min(m.w*.22f,9.0f);
+   for(const float side:{-1.0f,1.0f}){
+    const float cx=m.x+m.w*.5f+side*gap,dy=y-y0;
+    if(dy<-1||dy>length+1)continue;
+    const float half=3.2f*(1-max(0.0f,dy)/length);
+    const float d=fabsf(x-cx);
+    if(dy>=0&&dy<=length&&d<=half)return true;
+    if(d<=half+1.3f)return false;
+   }
+   return white;
+  }
+  case Night::Scar:{
+   // A stitched cut down one cheek: a dark line with dark stitches across, edged light so
+   // it shows on dark skin too.
+   const float x0=e.x+e.w*.74f,y0=e.y+e.h+1,dx=13,dy=26,len=sqrtf(dx*dx+dy*dy);
+   const float px=x-x0,py=y-y0,along=(px*dx+py*dy)/len,across=(px*dy-py*dx)/len;
+   if(along<0||along>len)return white;
+   const bool stitch=fmodf(along+2.5f,6)<1.2f&&fabsf(across)<=3.2f;
+   if(fabsf(across)<=.8f||stitch)return false;
+   if(fabsf(across)<=1.8f||(fmodf(along+2.5f,6)<2.4f&&fabsf(across)<=4.2f))return true;
+   return white;
+  }
+  case Night::ThirdEye:{
+   // A third eye in the middle of the forehead, with a slit pupil.
+   const float cx=e.x+e.w*.5f,cy=max(9.0f,e.y-10.0f);
+   const float u=(x-cx)/8.5f,v=(y-cy)/5.5f,r=u*u+v*v;
+   if(r>1.45f)return white;
+   if(r>1)return false;
+   if(fabsf(x-cx)<=1.2f&&fabsf(y-cy)<=4.5f)return false;
+   return r<.62f;
+  }
+  default:{
+   // The mouth sewn shut: dark stitches across it, edged light.
+   if(y<m.y-3||y>m.y+m.h+2||x<m.x+1||x>m.x+m.w-2)return white;
+   const int k=(x-m.x-1)%5;
+   if(k==2)return false;
+   if(k==1||k==3)return true;
+   return white;
+  }
+ }
+}
+
 // Guests at the window are never quite still: their bodies wobble like jelly. The figure
 // breathes (stretches up and narrows, then settles), sways from side to side with the top
 // moving most, and a soft ripple runs down it. Each syllable they speak gives a little
@@ -757,7 +829,7 @@ static constexpr Limb limbs[]={
 static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip,float t,
                         uint8_t mouthLevel,float seed,const NightFace::Patch* lids=nullptr,
                         const NightFace::Patch* mouth=nullptr,bool repeatFoot=false,bool tileFoot=false,
-                        int parts=-1){
+                        int parts=-1,int mark=-1){
  const int w=box.r-box.l,h=box.b-box.t;
  if(w<=0||h<=0)return;
  constexpr float tau=6.2831853f;
@@ -927,6 +999,7 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
     white=NightUI::pixelBit(s.bits,stride,fx,sy);
     if((lids&&NightFace::changes(*lids,fx,sy))||(mouth&&NightFace::changes(*mouth,fx,sy)))white=!white;
    }
+   if(mark>=0)white=impostorPixel(parts,mark,fx>=0?fx:sx,sy,white);
    c.drawPixel(dx,dy,white);
   }
  }
@@ -1182,8 +1255,9 @@ static GFXcanvas1* hatchFace(const Night::Visit& v,int w,int h){
  static GFXcanvas1* face=nullptr;
  static int drawnW=0,drawnH=0,drawnShift=-1;
  if(!face){face=new GFXcanvas1(screenWidth,screenHeight);if(!face->getBuffer())return nullptr;}
- if(drawnW==w&&drawnH==h&&drawnShift==v.shift)return face;
- drawnW=w;drawnH=h;drawnShift=v.shift;
+ const int rule=v.shift+(v.pairRule()?8:0);
+ if(drawnW==w&&drawnH==h&&drawnShift==rule)return face;
+ drawnW=w;drawnH=h;drawnShift=rule;
  face->fillScreen(1);
  // Worn edges: a little shade along the rim.
  for(int y=0;y<h;++y)for(int x=0;x<w;++x){
@@ -1199,7 +1273,15 @@ static GFXcanvas1* hatchFace(const Night::Visit& v,int w,int h){
  // The rule in a ring, bold enough to read through the squeeze.
  const int size=min(fw,fh)*3/5,ix=w/2-size/2,iy=h/2-size/2;
  for(int k=0;k<2;++k)face->drawCircle(w/2,h/2,size*3/4+k,0);
- for(int dx=0;dx<2;++dx)for(int dy=0;dy<2;++dy)
+ if(v.pairRule()){
+  // Two signs, either will do, with a slash between them.
+  const int s=size*3/5,ax=w/2-s-s/5,bx=w/2+s/5,ay=h/2-s/2;
+  for(int dx=0;dx<2;++dx)for(int dy=0;dy<2;++dy){
+   NightSceneUI::icon({*face,ax+dx,ay+dy,s},NightSceneUI::rules[v.shift]);
+   NightSceneUI::icon({*face,bx+dx,ay+dy,s},NightSceneUI::rules[Night::ruleSecond[v.shift]]);
+  }
+  for(int k=0;k<2;++k)face->drawLine(w/2+2+k,ay,w/2-2+k,ay+s,0);
+ }else for(int dx=0;dx<2;++dx)for(int dy=0;dy<2;++dy)
   NightSceneUI::icon({*face,ix+dx,iy+dy,size},NightSceneUI::rules[v.shift]);
  // Rivets in the corners.
  for(const int x:{8,w-9})for(const int y:{8,h-9})face->fillCircle(x,y,1,0);
@@ -1341,10 +1423,11 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
   constexpr uint8_t twoHeads=12;
   jellySprite(c,art,guest,clip,visit.age,face.mouthLevel,visit.id*1.37f,
          NightUI::visitorLids(visit.id,face),NightUI::visitorMouth(visit.id,face),false,visit.id==twoHeads,
-         visit.id);
+         visit.id,visit.evil()?visit.mark:-1);
  }
  hatch(c,visit,near,shake,clip,close);
  finish();
  if(close<.5f&&visit.angry&&visit.phase==Night::Door&&!visit.shutter)angryFist(c,visit,near,shake);
+ if(visit.hardKnock()&&visit.phase==Night::Door&&!visit.shutter)knockMarks(c,visit,near);
 }
 }

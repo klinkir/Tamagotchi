@@ -1,4 +1,5 @@
 #pragma once
+#include "night_rule_icons_art.h"
 
 namespace NightSceneUI {
 enum class Icon { Eye, Eyes, Stalk, Gear, Helmet, Pair, Dial, Look, Enter, Reject, Serve, Lift, Brush, Pause, Resume, Leave, Check };
@@ -27,7 +28,23 @@ struct Mark {
  }
 };
 
+// The rules' signs are pictures (scripts/build_night_rule_icons.py): shrunk to the mark's size,
+// a pixel is black when any of the picture's pixels under it is, so thin lines never drop out.
+static void ruleIcon(const Mark& m,int index){
+ constexpr int S=NightRuleIconsArt::size;
+ const uint8_t* bits=NightRuleIconsArt::icons[index];
+ const int n=max(1,m.size);
+ for(int y=0;y<n;++y)for(int x=0;x<n;++x){
+  const int x0=x*S/n,x1=max(x0+1,(x+1)*S/n),y0=y*S/n,y1=max(y0+1,(y+1)*S/n);
+  bool ink=false;
+  for(int sy=y0;sy<y1&&!ink;++sy)for(int sx=x0;sx<x1;++sx)
+   if(pgm_read_byte(&bits[sy*S/8+sx/8])&(0x80>>(sx%8))){ink=true;break;}
+  if(ink)m.c.drawPixel(m.x+x,m.y+y,0);
+ }
+}
+
 static void icon(const Mark& m,Icon kind){
+ if(int(kind)<=int(Icon::Pair)){ruleIcon(m,int(kind));return;}
  switch(kind){
   case Icon::Eye:m.eye(8,8,7);break;
   case Icon::Eyes:m.eye(8,4,4);m.eye(4,11,4);m.eye(12,11,4);break;
@@ -66,8 +83,17 @@ static constexpr Icon rules[]={Icon::Eye,Icon::Eyes,Icon::Stalk,Icon::Gear,Icon:
 
 static void windowPlate(GFXcanvas1& c,const Night::Visit& v,int x,int y,int w,int h){
  panel(c,x,y,w,h);
- const int size=h*2/3;
- icon({c,x+w/8,y+(h-size)/2,size},rules[v.shift]);
+ if(v.pairRule()){
+  // Two signs, either will do: side by side with a slash between them.
+  const int size=min(h/2,w*3/16),gap=w/2-2*size;
+  const int a=x+gap/3,b=x+w/2-gap/3-size,top=y+(h-size)/2;
+  icon({c,a,top,size},rules[v.shift]);
+  icon({c,b,top,size},rules[Night::ruleSecond[v.shift]]);
+  c.drawLine(a+size+(b-a-size)/2+2,top,a+size+(b-a-size)/2-2,top+size,0);
+ }else{
+  const int size=h*2/3;
+  icon({c,x+w/8,y+(h-size)/2,size},rules[v.shift]);
+ }
  c.drawFastVLine(x+w/2,y+5,h-10,0);
  const auto action=v.phase==Night::Refused?Icon::Reject:!v.shutter?Icon::Dial:Icon::Look;
  const bool canAdmit=v.inspected&&v.phase==Night::Door;

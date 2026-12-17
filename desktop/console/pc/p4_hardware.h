@@ -19,8 +19,9 @@ static std::mutex pcmLock;
 static const int16_t* clip = nullptr;
 static uint32_t clipCount = 0, clipOffset = 0;
 static uint32_t phase = 0;
-static void playPCM(const int16_t* samples, uint32_t count) {
-  std::lock_guard<std::mutex> g(pcmLock); clip = samples; clipCount = count; clipOffset = 0;
+static int clipGain = 100;
+static void playPCM(const int16_t* samples, uint32_t count, int gain = 100) {
+  std::lock_guard<std::mutex> g(pcmLock); clip = samples; clipCount = count; clipOffset = 0; clipGain = gain;
 }
 // What the console's speaker task sends, 64 samples at a time; called by the audio thread.
 static void mix(int16_t* out, int samples) {
@@ -40,7 +41,7 @@ static void mix(int16_t* out, int samples) {
     for (int n = 0; n < block; n++) {
       phase += step;
       const float angle = phase * (6.28318530718f / 4294967296.0f);
-      out[at + n] = chunk ? (n < int(length) ? int16_t(int(chunk[n]) * v / 100) : 0) : int16_t(sinf(angle) * v * 100);
+      out[at + n] = chunk ? (n < int(length) ? int16_t(std::max(-32767, std::min(32767, int(chunk[n]) * v / 100 * clipGain / 100))) : 0) : int16_t(sinf(angle) * v * 100);
     }
   }
 }

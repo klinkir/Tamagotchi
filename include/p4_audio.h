@@ -12,8 +12,9 @@ static bool ready=false;
 static portMUX_TYPE pcmLock=portMUX_INITIALIZER_UNLOCKED;
 static const int16_t* clip=nullptr;
 static uint32_t clipCount=0,clipOffset=0;
-static void playPCM(const int16_t* samples,uint32_t count){
- portENTER_CRITICAL(&pcmLock);clip=samples;clipCount=count;clipOffset=0;portEXIT_CRITICAL(&pcmLock);
+static int clipGain=100;   // Percent: a clip can play louder than recorded (clipped at full scale).
+static void playPCM(const int16_t* samples,uint32_t count,int gain=100){
+ portENTER_CRITICAL(&pcmLock);clip=samples;clipCount=count;clipOffset=0;clipGain=gain;portEXIT_CRITICAL(&pcmLock);
 }
 static bool reg(uint8_t r,uint8_t v){Wire.beginTransmission(0x18);Wire.write(r);Wire.write(v);return Wire.endTransmission()==0;}
 static void task(void*){
@@ -31,7 +32,7 @@ static void task(void*){
    parked=false;
    if(!enabled){if(i2s_channel_enable(tx)!=ESP_OK){vTaskDelay(2);continue;}enabled=true;digitalWrite(AUDIO_PA,HIGH);}
    const uint32_t step=uint32_t((uint64_t(f)<<32)/16000);
-   for(int n=0;n<64;n++){phase+=step;float angle=phase*(6.28318530718f/4294967296.0f);int16_t sample=samples?(n<int(length)?int16_t(int(samples[n])*volume.load()/100):0):int16_t(sinf(angle)*volume.load()*100);pcm[n*2]=pcm[n*2+1]=sample;}
+   for(int n=0;n<64;n++){phase+=step;float angle=phase*(6.28318530718f/4294967296.0f);int16_t sample=samples?(n<int(length)?int16_t(constrain(int(samples[n])*volume.load()/100*clipGain/100,-32767,32767)):0):int16_t(sinf(angle)*volume.load()*100);pcm[n*2]=pcm[n*2+1]=sample;}
    size_t written=0;i2s_channel_write(tx,pcm,sizeof(pcm),&written,20);
  }
 }

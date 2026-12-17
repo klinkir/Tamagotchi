@@ -85,21 +85,74 @@ static const Visitor& guestArt(const Visit& v){
 #include "night_arms_art.h"
 #include "night_window_scene.h"
 #include "night_subtitles.h"
+#include "night_album_scene.h"
+#include "night_rules_scene.h"
 #include "night_visit_scene.h"
 
 namespace NightUI {
 // Letting a guest in: the doorkeeper's tentacle reaches up from the bottom right and
 // presses the button where the door lever was; once it is in, the guest comes in.
 constexpr int32_t pressReachMs=430,pressDownMs=180,pressMs=820;
+// A has to be held to let a guest in: ticks come up round the button one by one, and once the
+// ring is closed the tentacle goes for it. Letting go early starts the ring again.
+constexpr uint32_t admitHoldMs=1000;
+constexpr int admitTicks=8;
+// A press shorter than this is a tap: it takes out the rules sheet instead of starting the hold.
+constexpr uint32_t tapMs=200;
 // pressing: ms since A let the guest in, or -1. close: 0 the usual view of the window,
 // 1 face pressed to the opening (B at the window).
 static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,
-                 NightFace::Pose face={},float look=0,float tilt=0,int32_t pressing=-1,float close=0){
+                 NightFace::Pose face={},float look=0,float tilt=0,int32_t pressing=-1,float close=0,
+                 float hold=0){
  switch(v.phase){
   case Door:case Refused:{
    const float t=float(pressing);
    const float press=pressing<pressReachMs?0:clamp01((t-pressReachMs)/pressDownMs);
    NightWindow::draw(c,v,camera,look,tilt,shake,face,press,close);
+   // Up close (B) the button is out of view: while A is held, an A button with its ring shows
+   // in the bottom right corner instead.
+   const bool corner=close>=.5f;
+   if(v.phase==Door&&(!corner||(hold>0&&pressing<0))){
+    // A bold light A on the button's cap (written at screen size, so it reads even from afar):
+    // hold it to let the guest in. It sinks with the cap.
+    int bx,by;float scale;
+    NightWindow::buttonOnScreen(camera,look,tilt,bx,by,scale,close);
+    if(corner){bx=272;by=192;scale=1;}
+    const int cy=by+int(lroundf(press*1.5f*scale));
+    c.fillCircle(bx,cy,max(6,int(lroundf(8.2f*scale))),0);
+    if(const auto* g=NightSubtitles::glyph('A')){
+     const int gx=bx-g->width/2,gy=cy-NightSubtitleFont::height/2;
+     for(int row=0;row<NightSubtitleFont::height;++row){
+      const uint16_t bits=pgm_read_word(&NightSubtitleFont::rows[g->at+row]);
+      for(int col=0;col<g->width;++col)if(bits&(1u<<col))c.drawPixel(gx+col,gy+row,1);
+     }
+    }
+   }
+   if(hold>0&&pressing<0){
+    // The ticks round the button: one more for every eighth of the hold, from the top round.
+    int bx,by;float scale;
+    NightWindow::buttonOnScreen(camera,look,tilt,bx,by,scale,close);
+    if(corner){bx=272;by=192;scale=1;}
+    const int shown=min(admitTicks,int(hold*admitTicks)+1);
+    // Big segments, narrow at the button and widening outward (a trapezoid with its outer
+    // corners rounded off), dark with a light edge so they show on the wall and the plate.
+    const float r0=17*scale,r1=31*scale,inner=2.8f*scale,outer=8.5f*scale,half=outer;
+    for(int k=0;k<shown;++k){
+     const float a=k*6.2831853f/admitTicks,ux=sinf(a),uy=-cosf(a);
+     const int l=int(bx+min(ux*r0,ux*r1)-half-2),r=int(bx+max(ux*r0,ux*r1)+half+2);
+     const int t=int(by+min(uy*r0,uy*r1)-half-2),b=int(by+max(uy*r0,uy*r1)+half+2);
+     for(int y=max(0,t);y<=min(239,b);++y)for(int x=max(0,l);x<=min(319,r);++x){
+      const float px=x-bx,py=y-by,along=px*ux+py*uy,across=fabsf(px*uy-py*ux);
+      const float width=inner+(outer-inner)*min(1.0f,max(0.0f,(along-r0)/(r1-r0)));
+      // Rounded outer corners: the last pixels of the outer edge pulled in.
+      const float round=2.0f*scale,cut=max(0.0f,round-(r1-along));
+      const float w=width-(cut>0?round-sqrtf(max(0.0f,round*round-cut*cut)):0);
+      if(along<r0-1.5f||along>r1+1.5f||across>w+1.5f)continue;
+      const bool in=along>=r0&&along<=r1&&across<=w;
+      c.drawPixel(x,y,!in);
+     }
+    }
+   }
    if(pressing>=0){
     int bx,by;float scale;
     NightWindow::buttonOnScreen(camera,look,tilt,bx,by,scale,close);
@@ -122,9 +175,9 @@ static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused
 }
 #ifndef NIGHT_RENDER_TEST
 #ifdef REAL_P4
-static void sound(const NightAudio::Clip& s){Speaker::playPCM(s.samples,s.count);}
+static void sound(const NightAudio::Clip& s,int gain=100){Speaker::playPCM(s.samples,s.count,gain);}
 #else
-static void soundKnock(){gameTone(BUZZER,160,90);}
+static void soundKnock(bool hard=false){if(hard)gameTone(BUZZER,110,160);else gameTone(BUZZER,160,90);}
 #endif
 // One-off effects of the special guests' scenes (paper, parcel, cloth); a tick on the buzzer
 // where there is no speaker.
@@ -164,12 +217,12 @@ static void save(const Visit& v){
  uint32_t state=uint32_t(v.id)|(uint32_t(v.shift)<<5)|(uint32_t(v.inShift)<<8)|(uint32_t(v.visits)<<11)|(uint32_t(v.money&8191)<<19);
  p.putUInt("progress",state);
  p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16)|(uint32_t(v.shiftStolen)<<24));
- p.putUInt("shifts",v.shifts);p.end();
+ p.putUInt("shifts",v.shifts);p.putUInt("met",v.met);p.end();
 }
 static void load(Visit& v){
  Preferences p;
  if(p.begin("nightvis",true)){
-  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);v.shifts=p.getUInt("shifts",0);p.end();
+  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);v.shifts=p.getUInt("shifts",0);v.met=p.getUInt("met",0);p.end();
   v.shiftRight=counts&255;v.shiftWrong=(counts>>8)&255;v.shiftEarned=(counts>>16)&255;v.shiftStolen=counts>>24;
   v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
  }
@@ -214,12 +267,21 @@ static void runNightVisitors(){
  nightOwnsDpad=true;
 #endif
  int32_t pressing=-1;  // Letting the guest in: ms since the tentacle set off for the button.
+ uint32_t holdA=0;     // How long A has been held at the window, toward letting the guest in.
  uint32_t last=millis(),drawAt=last,knockAt=0,nextKnock=0,nextChat=0;
  face.reset(v.id,last);
  NightWindow::Motion camera,shutterDisplay,look,tilt,nearView;
  bool closeView=false;  // B at the window: face pressed to the opening.
  uint32_t closeAt=millis();
  int gazeX=0,gazeY=0,heldX=0,heldY=0;
+ // The archive of photos (left twice at the window): open, the photo picked, the last left press.
+ bool album=false,albumZoom=false;
+ int albumPick=0;
+ NightWindow::Motion albumView;   // 0 the whole wall, 1 right up at the picked photo.
+ uint32_t leftAt=0;
+ bool rulesOut=false,aWas=false;   // The rules sheet (a tap of A at the window).
+ NightWindow::Motion rulesView;
+ uint32_t aDownFor=0;
  uint32_t gazeHeld=0;
  confirmClick();backClick();encDelta();
  while(true){
@@ -227,6 +289,13 @@ static void runNightVisitors(){
   if(gamesMenuRequested){saveOnExit(v);break;}
   uint32_t now=millis(),dt=now-last;last=now;
   bool a=confirmClick(),b=backClick();
+#ifdef REAL_P4
+  const bool aHeld=(Hardware::snapshot().held&Controls::A)!=0;
+#else
+  const bool aHeld=digitalRead(BTN3)==LOW;
+#endif
+  const bool tapA=!aHeld&&aWas&&aDownFor<tapMs;
+  aDownFor=aHeld?(aWas?aDownFor+dt:0):aDownFor;aWas=aHeld;
 #ifdef REAL_P4
   const bool zoom=false;
   const auto controls=Hardware::snapshot();
@@ -245,8 +314,30 @@ static void runNightVisitors(){
   const bool calculatorOut=v.phase==Door&&v.accountant()&&v.inspected;
   const int padX=lookDirection!=heldX?lookDirection:0,padY=tiltDirection!=heldY?tiltDirection:0;
   heldX=lookDirection;heldY=tiltDirection;
-  bool eligible=(guestArt(v).tags&(1<<v.shift))!=0;
+  bool eligible=(guestArt(v).tags&v.ruleMask())!=0&&!v.evil();   // No rule lets a double in.
+  const bool doubleLeft=padX<0&&v.phase==Door&&!calculatorOut&&pressing<0&&!album&&leftAt&&now-leftAt<=400;
+  if(padX<0)leftAt=doubleLeft?0:now;
   if(paused){if(b){saveOnExit(v);break;}if(a){paused=false;resumeRewind(v);}}
+  // In the archive the guest waits: nothing at the window moves on. The pad picks a photo.
+  else if(album&&albumZoom){if(b){albumZoom=false;gameTone(BUZZER,262,18);}}
+  else if(album){
+   if(a){
+    if(v.met&(1u<<albumPick)){albumZoom=true;gameTone(BUZZER,1568,14);}
+    else gameTone(BUZZER,180,25);   // Nobody's photo there yet.
+   }
+   if(padX||padY){
+    const int col=albumPick%NightAlbum::columns+padX,row=albumPick/NightAlbum::columns+padY;
+    if(col>=0&&col<NightAlbum::columns&&row>=0&&row<NightAlbum::rows){
+     albumPick=row*NightAlbum::columns+col;gameTone(BUZZER,1175,10);
+    }
+   }
+   if(b){album=false;albumView={};gameTone(BUZZER,262,18);}
+  }
+  // Left twice quickly at the window turns to the archive on the wall beside it.
+  else if(doubleLeft){album=true;gameTone(BUZZER,392,18);}
+  // The rules sheet: the guest waits while it is out.
+  else if(rulesOut){if(tapA||b){rulesOut=false;gameTone(BUZZER,294,16);}}
+  else if(tapA&&v.phase==Door&&!calculatorOut&&pressing<0){rulesOut=true;holdA=0;gameTone(BUZZER,440,16);}
   // At the window B moves the doorkeeper's face up to the opening and back; the pause is
   // then on MENU, as everywhere.
   else if(b&&v.phase==Door){closeView=!closeView;gameTone(BUZZER,closeView?330:262,18);}
@@ -269,8 +360,15 @@ static void runNightVisitors(){
     if(shutterDisplay.value<=0){shutterDisplay={};v.finishClosing(eligible);}
     else if(shutterDisplay.value>=100){shutterDisplay={100,0};v.fullyOpen();}
     if(zoom&&v.shutter>0)v.zoom=!v.zoom;
-    if(pressing<0&&a&&v.shutter>=34&&v.inspected&&!v.admitted&&!v.accountant())pressing=0;
-    else if(pressing>=0){
+    const bool canAdmit=pressing<0&&v.shutter>=34&&v.inspected&&!v.admitted&&!v.accountant();
+    if(canAdmit&&aHeld){
+     const uint32_t was=holdA;holdA+=dt;
+     // The first moments could still be a tap (the rules sheet): the ring starts after them.
+     if(holdA>tapMs&&(was>tapMs?was-tapMs:0)*admitTicks/admitHoldMs!=(holdA-tapMs)*admitTicks/admitHoldMs)
+      gameTone(BUZZER,660+int((holdA-tapMs)*600/admitHoldMs),8);
+     if(holdA>=admitHoldMs+tapMs){holdA=0;pressing=0;}
+    }else holdA=0;
+    if(pressing>=0){
      const int32_t was=pressing;
      pressing+=int32_t(dt);
      if(was<pressReachMs+pressDownMs&&pressing>=pressReachMs+pressDownMs)gameTone(BUZZER,880,35);
@@ -299,6 +397,8 @@ static void runNightVisitors(){
    }
    if(v.special==Courier&&before==Choose&&v.phase==Choose&&crossed(0,tableArrivalDuration))effect(Effect::ParcelScurry);
    if(v.special==Mime&&!leanedBefore&&v.mimeLeaned)effect(Effect::MimeCloth);
+   // A double let in turns round at the table: a long low drone.
+   if(v.evil()&&before==Eating&&v.phase==Eating&&crossed(0,eatingDuration*2/5))gameTone(BUZZER,65,520);
    // The event guests: the shutter's click with the flash, the print coming out; the
    // puppeteer's whisper and his sock's snap; the rewinding guest's track backwards and his
    // second hello. Leaving the door ends whatever is still playing.
@@ -347,12 +447,12 @@ static void runNightVisitors(){
    if(v.knock&&v.phase==Door&&!v.shutter){
     v.knock=false;knockAt=v.knockAt=v.age;
     // The angry guest doesn't wait long before he bangs again.
-    nextKnock=v.age+(v.angry?3200:8000+(v.id*213)%6000);
+    nextKnock=v.age+(v.angry?3200:v.hardKnock()?5000:8000+(v.id*213)%6000);
 #ifdef REAL_P4
     if(v.special==Rewind)sound(NightEventAudio::rewind_knock);
-    else sound(NightAudio::knocks[v.angry?2:v.id%3]);
+    else sound(NightAudio::knocks[v.hardKnock()?2:v.id%3],v.hardKnock()?240:100);
 #else
-    soundKnock();
+    soundKnock(v.hardKnock());
 #endif
    }
    if(v.angry&&(v.greeting||v.mutter||v.refusal)){
@@ -414,18 +514,22 @@ static void runNightVisitors(){
    int shake=0;
    if(v.phase==Door&&!v.shutter){
     static const int hits[4][5]={{0,190,420,-1,-1},{0,280,-1,-1,-1},{0,120,260,480,-1},{0,110,220,330,440}};
-    for(int hit:hits[v.angry?3:v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90)){
+    for(int hit:hits[v.hardKnock()?3:v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90)){
      const float t=float(v.age-knockAt-hit)/90;
-     shake=lroundf((v.angry?6:3)*sinf(t*9.42f)*(1-t));
+     shake=lroundf((v.hardKnock()?6:3)*sinf(t*9.42f)*(1-t));
     }
    }
    Visit visual=v;
    if(v.phase==Door||v.phase==Refused)visual.shutter=lroundf(shutterDisplay.value);
    if(v.phase!=Door)pressing=-1;
    nearView.move(closeView?1:0,now-closeAt,9.0f,.004f);closeAt=now;
-   draw(canvas,visual,clamp01(camera.value),shake,paused,face.pose(),
+   albumView.move(albumZoom?1:0,32,8.0f,.004f);
+   rulesView.move(rulesOut?1:0,32,8.0f,.004f);
+   if(album)NightAlbum::draw(canvas,v,albumPick,clamp01(albumView.value),now);
+   else draw(canvas,visual,clamp01(camera.value),shake,paused,face.pose(),
         constrain(look.value,-1.0f,1.0f),constrain(tilt.value,-1.0f,1.0f),pressing,
-        NightUI::ease(clamp01(nearView.value)));
+        NightUI::ease(clamp01(nearView.value)),album||holdA<=tapMs?0:float(holdA-tapMs)/admitHoldMs);
+   if(!album)NightRules::draw(canvas,v,clamp01(rulesView.value));
    NightUI::present(canvas,previous,band.getBuffer(),first);first=false;
   }
  }

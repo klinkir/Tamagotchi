@@ -36,6 +36,20 @@ constexpr uint8_t specialKinds=6;
 constexpr int puppeteerReveal=50;          // Pull the open cover down past this and he shows himself.
 constexpr uint8_t specialChance=8;         // About one visit in this many.
 constexpr uint8_t mimePartialClose=15;     // How far the cover must come back down to count.
+// After ten shifts some regulars are not themselves: an evil double comes in their place.
+// He looks just like the guest, but for one mark (fangs, a scar, a third eye, a stitched mouth)
+// that shows when he is held up to the guest's photo in the archive (left twice at the window).
+// No rule lets a double in; let in, he shows his face at the table and empties the till.
+constexpr uint16_t impostorShifts=10;
+constexpr uint8_t impostorChance=4;        // About one regular visit in this many.
+enum Mark : uint8_t { Fangs, Scar, ThirdEye, Stitches };
+constexpr uint8_t impostorMarks=4;
+constexpr int impostorTheft=5;
+// From the third shift worked on, every rule gets a second sign: a guest with either sign
+// may come in, so each face has to be checked for both. Pairs where one sign never shows
+// without the other (stalks, the robot and two heads all have two eyes) are left out.
+constexpr uint16_t pairShifts=2;
+constexpr uint8_t ruleSecond[6]={4,0,5,4,2,0};   // Eye|Helmet, Eyes|Eye, Stalk|Pair, Robot|Helmet, Helmet|Stalk, Pair|Eye.
 // After the sixth guest of a shift a report sums it up. Three mistakes earn a reprimand and a fine.
 constexpr uint8_t reprimandMistakes=3;
 constexpr int reprimandFine=3;
@@ -99,6 +113,17 @@ struct Visit {
  // A guest let in by mistake does not pay: on his way past the till he takes coins out of it.
  uint8_t stolen=0;
  uint16_t shifts=0;                          // Shifts worked so far: the report's number.
+ uint32_t met=0;                             // Regulars seen at the window: their photos are in the archive.
+ bool impostor=false;                        // This regular is an evil double (see evil()).
+ uint8_t mark=Fangs;                         // The double's tell.
+ // The double stands in for the regular only: the angry, special and accountant turns are themselves.
+ bool evil()const{return impostor&&!angry&&!special&&!accountant();}
+ bool pairRule()const{return shifts>=pairShifts;}
+ // The signs that let a guest in this shift, one bit per rule (as in the guests' tags).
+ uint8_t ruleMask()const{return uint8_t((1u<<shift)|(pairRule()?1u<<ruleSecond[shift]:0));}
+ // Bangs on the hatch instead of knocking: the angry guest, and an evil double who gives
+ // himself away by it (a heavy fist, louder, with the hatch shaking where it lands).
+ bool hardKnock()const{return angry||evil();}
  bool accountant()const{return inShift==accountantTurn&&!angry&&!special;}
  int answer()const{return minus?sumA-sumB:sumA+sumB;}
  // The sum depends only on saved progress, so a reloaded game shows the same one.
@@ -110,6 +135,10 @@ struct Visit {
    if(minus){sumA=2+(h>>1)%(limit-1);sumB=1+(h>>9)%(sumA-1);}
    else{sumA=1+(h>>1)%(limit-1);sumB=1+(h>>9)%(limit-sumA);}
    guess=0;answered=answerOk=false;calculatorAge=answerAge=0;keyRow=keyCol=1;digits=0;
+   // Whether this regular is a double, also from saved progress only.
+   uint32_t e=(h^(shifts*0x27d4eb2du))*0x165667b1u;e^=e>>15;
+   impostor=shifts>=impostorShifts&&inShift!=accountantTurn&&e%impostorChance==0;
+   mark=uint8_t((e>>8)%impostorMarks);
  }
  bool calculatorReady()const{
    return accountant()&&phase==Door&&inspected&&!answered&&calculatorAge>=calculatorPushDuration;
@@ -196,7 +225,10 @@ struct Visit {
    if(shutter>100)shutter=100;
    if(shutter<0)shutter=0;
    if(special==Puppeteer&&!revealed&&was>puppeteerReveal&&shutter<=puppeteerReveal&&shutter>0){revealed=true;revealAt=age;}
-   if(shutter>=34&&!inspected){inspected=true;greeting=true;seenAt=age;}
+   if(shutter>=34&&!inspected){
+    inspected=true;greeting=true;seenAt=age;
+    if(!angry&&!special&&!accountant())met|=1u<<id;
+   }
    if(special==Mime&&inspected){
      if(!mimePartial&&shutter>mimePeak)mimePeak=uint8_t(shutter);
      if(step<0&&shutter>0&&shutter+mimePartialClose<=mimePeak)mimePartial=true;
@@ -273,7 +305,7 @@ struct Visit {
  bool unpaid()const{return !(correct&&served);}
  // Let in by mistake: he robs the till instead of paying (the angry one takes more).
  bool stealing()const{return admitted&&!correct;}
- int theft()const{return angry?3:2;}
+ int theft()const{return evil()?impostorTheft:angry?3:2;}
  uint32_t sighLength()const{return unpaid()?sadSighDuration:sighDuration;}
  uint32_t knockAge()const{return unpaid()?sadKnockAge:restKnockAge;}
  int payment()const{return (wasClean?2:1)+(accountant()?1:0);}

@@ -9040,32 +9040,35 @@ static const uint8_t cover_bits[] PROGMEM={
 };
 static const Sprite cover={320,240,cover_bits,nullptr};
 static const Sprite foods[]={food0,food1,food2,food3,food4,food5,food6,food7};
+// tags: what the guest plainly has, one bit per rule sign (night_scene_ui.h rules[]), checked
+// against the portraits 17.12.2026: 1 exactly one eye, 2 exactly two eyes (per head), 4 eyes on
+// stalks, 8 a robot, 16 a helmet or a hat (mushroom cap, jar), 32 two heads. Kept by build_night_art.py.
 struct Visitor {Sprite portrait,back;uint8_t tags,motion;};
 static const Visitor visitors[]={
-{portrait1,back1,2,0},
+{portrait1,back1,0,0},
 {portrait2,back2,6,0},
 {portrait3,back3,1,0},
-{portrait4,back4,18,0},
-{portrait5,back5,6,0},
-{portrait6,back6,0,0},
-{portrait7,back7,16,0},
-{portrait8,back8,24,0},
-{portrait9,back9,0,1},
+{portrait4,back4,16,0},
+{portrait5,back5,2,0},
+{portrait6,back6,2,0},
+{portrait7,back7,18,0},
+{portrait8,back8,10,0},
+{portrait9,back9,2,1},
 {portrait10,back10,6,0},
-{portrait11,back11,0,2},
-{portrait12,back12,24,3},
+{portrait11,back11,2,2},
+{portrait12,back12,18,3},
 {portrait13,back13,34,0},
-{portrait14,back14,0,0},
-{portrait15,back15,16,0},
-{portrait16,back16,0,4},
+{portrait14,back14,2,0},
+{portrait15,back15,18,0},
+{portrait16,back16,2,4},
 {portrait17,back17,6,5},
 {portrait18,back18,2,0},
-{portrait19,back19,0,4},
+{portrait19,back19,2,4},
 {portrait20,back20,1,0},
 {portrait21,back21,2,5},
-{portrait22,back22,24,3},
+{portrait22,back22,16,3},
 {portrait23,back23,34,0},
-{portrait24,back24,1,2},
-{portrait25,back25,0,0},
+{portrait24,back24,0,2},
+{portrait25,back25,2,0},
 };
 }

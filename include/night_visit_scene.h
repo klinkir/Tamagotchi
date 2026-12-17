@@ -391,6 +391,19 @@ static void parcel(GFXcanvas1& c,const Visit& v){
  sprite(c,eye,parcelEye.x-Art::courier_eye_open_anchor[0],parcelEye.y-Art::courier_eye_open_anchor[1],eye.w,eye.h);
 }
 
+// A double let in: halfway through his meal he turns round, and for a moment his face fills the
+// view, the mark on it plain. The room goes dark behind him and he shudders.
+static void doubleFace(GFXcanvas1& c,const Visit& v,float show){
+ for(int y=0;y<screen.b;++y)for(int x=0;x<screen.r;++x)
+  if(!NightWindow::dither(x,y,int(16*(1-show))))c.drawPixel(x,y,0);
+ auto art=NightArt::visitors[v.id].portrait;
+ art.mask=NightFace::tableMasks[v.id];
+ const int h=int(150+90*show),w=h*art.w/art.h;
+ const int jitter=((v.age/40)%3)-1;
+ const Box box={160-w/2+jitter*2,250-h,160+w/2+jitter*2,250};
+ NightWindow::jellySprite(c,art,box,screen,v.age,1,v.id*1.37f,nullptr,nullptr,false,false,v.id,v.mark);
+}
+
 static void table(GFXcanvas1& c,const Visit& v){
  bg(c,NightArt::table);
  NightSceneUI::tablePlate(c,v);
@@ -425,6 +438,10 @@ static void table(GFXcanvas1& c,const Visit& v){
   // The meals are gone by the time the guest gets up; the empty plates stay.
   dishes(c,v,action<.62f);
   rearGuest(c,v,x,top+h,h,0,0,3,screen,nod);
+  if(v.evil()){
+   const float show=stage(action,.3f,.36f)*(1-stage(action,.56f,.62f));
+   if(show>0)doubleFace(c,v,show);
+  }
  }else if(v.phase==Night::Clear){
   dishes(c,v,false);
   tentacle(c,v);
