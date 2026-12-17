@@ -157,6 +157,36 @@ def idle_mouth(gray, visitor, variant):
     return g >= 128
 
 
+MOUTH_ART = ROOT / 'assets/night/mouths'
+
+
+# A mouth drawn in ChatGPT (assets/night_mouth_prompts.md): the whole portrait x4 with only the
+# mouth changed, saved as mouthN_V.png. Shrunk back to the portrait, nudged to sit on it, and
+# only the room round the mouth is taken. None when there is no such picture.
+def drawn_mouth(base, opaque, visitor, variant):
+    path = MOUTH_ART / f'mouth{visitor}_{variant + 1}.png'
+    if not path.exists():
+        return None
+    h_img, w_img = base.shape
+    picture = Image.open(path).convert('L').resize((w_img, h_img), Image.BOX)
+    pixels = np.asarray(picture) >= 128
+    room = np.zeros_like(base)
+    for cx, cy, w, h in MOUTHS[visitor - 1]:
+        hw, hh = int(w / 2 + 8), int(h / 2 + 10)
+        room[max(0, cy - hh):cy + hh + 1, max(0, cx - hw):cx + hw + 1] = True
+    best, shift = -1, (0, 0)
+    for dy in range(-4, 5):
+        for dx in range(-4, 5):
+            moved = np.roll(np.roll(pixels, dy, 0), dx, 1)
+            score = ((moved == base) & opaque & ~room).sum()
+            if score > best:
+                best, shift = score, (dy, dx)
+    moved = np.roll(np.roll(pixels, shift[0], 0), shift[1], 1)
+    print(f'  drawn mouth {visitor}.{variant + 1}: shift {shift}, '
+          f'match {best / max(1, (opaque & ~room).sum()):.2f}')
+    return np.where(room, moved, base)
+
+
 def idle_patches(out):
     rows = []
     for visitor in range(1, 26):
@@ -166,7 +196,9 @@ def idle_patches(out):
         opaque = np.asarray(rgba.getchannel('A')) >= 128
         patches = []
         for variant in range(IDLE_MOUTHS):
-            delta = (idle_mouth(gray, visitor, variant) ^ base) & opaque
+            drawn = drawn_mouth(base, opaque, visitor, variant)
+            mouth = drawn if drawn is not None else idle_mouth(gray, visitor, variant)
+            delta = (mouth ^ base) & opaque
             ys, xs = np.nonzero(delta)
             if not len(xs):
                 patches.append('{}')

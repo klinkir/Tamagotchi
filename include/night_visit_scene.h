@@ -466,11 +466,11 @@ static int payJolt(const Visit& v,bool donating){
  const float since=float(v.age)-Night::paymentContactAge;
  return donating&&since>=0&&since<180?((int(since)/45)&1?1:-1):0;
 }
-static void payMachine(GFXcanvas1& c,const Visit& v,bool donating){
+static void payMachine(GFXcanvas1& c,const Visit& v,bool donating,bool robbed=false){
  const float age=v.age;
  const float since=age-Night::paymentContactAge;
  const bool fed=donating&&since>=0;
- const int jolt=payJolt(v,donating);
+ const int jolt=payJolt(v,donating||robbed);
  c.fillScreen(0);
  sprite(c,NightPayMachine::art,jolt,0,320,240);
  if(!fed)return;
@@ -566,8 +566,11 @@ static void hall(GFXcanvas1& c,const Visit& v){
   return;
  }
  const bool donating=v.correct&&v.served;
- payMachine(c,v,donating);
- NightSceneUI::cabinetDisplay(c,v,162+payJolt(v,donating),108);
+ // Let in by mistake: he stops at the till too, but reaches in and pulls coins out.
+ const bool robbing=v.stealing()&&(v.paid?v.stolen>0:v.money>0);
+ const bool stops=donating||robbing;
+ payMachine(c,v,donating,robbing);
+ NightSceneUI::cabinetDisplay(c,v,162+payJolt(v,stops),108);
 
  const auto& art=NightUI::guestArt(v).back;
  const int width=guestTall*art.w/art.h;
@@ -577,12 +580,37 @@ static void hall(GFXcanvas1& c,const Visit& v){
  // The payer stops with just an edge of their body in view; they then walk on past the
  // box like everyone else.
  // While reaching in they lean toward the box a little.
- const float lean=donating?stage(age,1100,1450)*(1-stage(age,1900,2100)):0;
- const int x=donating?mix(mix(-width/2-20,payerEdge-width/2,approach),340+width/2,exit)+int(lroundf(lean*14)):
+ const float lean=stops?stage(age,1100,1450)*(1-stage(age,1900,2100)):0;
+ const int x=stops?mix(mix(-width/2-20,payerEdge-width/2,approach),340+width/2,exit)+int(lroundf(lean*14)):
     mix(-width/2-20,340+width/2,pass);
- const float motion=donating?sinf(approach*pi)+sinf(exit*pi):sinf(pass*pi);
- const float stride=donating?pi*(2*approach+3*exit)+v.id*.27f:pi*5*pass+v.id*.27f;
+ const float motion=stops?sinf(approach*pi)+sinf(exit*pi):sinf(pass*pi);
+ // The thief hurries off.
+ const float stride=stops?pi*(2*approach+(robbing?5:3)*exit)+v.id*.27f:pi*5*pass+v.id*.27f;
  // The arm is drawn first and the body over it, so the arm grows out of the body.
+ if(robbing&&age>=1150&&age<2050){
+  // An empty hand goes into the slit, and comes back out with a coin.
+  const auto& arm=NightArms::arms[armKind(v)];
+  constexpr Point rest={10,262};
+  constexpr int coinR=12;
+  const Point hover={paySlot.x,paySlot.y-coinR-12};
+  const float reach=stage(age,1150,1540);
+  const float sink=stage(age,1540,Night::paymentContactAge);
+  const float out=stage(age,Night::paymentContactAge,1900);
+  const float back=stage(age,1900,2050);
+  const bool holding=age>=Night::paymentContactAge;
+  Point coin=between(rest,hover,reach);
+  coin.y+=lroundf(sink*(coinR*2+4))-lroundf(sinf(reach*pi)*12);
+  if(holding){
+   coin={hover.x,hover.y+lroundf((1-out)*(coinR*2+4))};
+   coin=between(coin,rest,back*back);
+  }
+  const NightArms::Kind kind=armKind(v);
+  const bool front=kind==NightArms::Lobes||kind==NightArms::ThreeFingers;
+  const auto drawCoin=[&]{if(holding)alienCoin(c,coin.x,coin.y,coinR,out<1?.4f+.6f*out:1,out<1?paySlot.y-1:240);};
+  if(!front)drawCoin();
+  guestArm(c,arm,holding,coin);
+  if(front)drawCoin();
+ }
  if(donating&&age>=1150&&age<2050){
   // Reach in holding the coin up, turn it edge on over the slit, push it in, open the
   // hand and draw back.
@@ -905,14 +933,20 @@ static void report(GFXcanvas1& c,const Visit& v){
  snprintf(text,sizeof(text),"Смена %u",unsigned(v.shifts?v.shifts:1));
  label(c,x+w/2-labelWidth(text)/2,top+52,text,0);
  // The rows, with a dotted leader to the number.
- const char* names[]={"Верно","Ошибки","Заработано","Штраф"};
- const int rows=reprimand?4:3;
- for(int i=0;i<rows;++i){
-  if(age<450+220*i)break;
-  const int y=top+72+i*16;
+ // The rows: right, mistakes, earned, then what thieves took and the fine, when there are any.
+ const char* names[]={"Верно","Ошибки","Заработано","Украдено","Штраф"};
+ uint8_t order[5];int rows=0;
+ order[rows++]=0;order[rows++]=1;order[rows++]=2;
+ if(v.reportStolen)order[rows++]=3;
+ if(reprimand)order[rows++]=4;
+ for(int n=0;n<rows;++n){
+  if(age<450+220*n)break;
+  const int i=order[n];
+  const int y=top+72+n*16;
   if(i==0)snprintf(text,sizeof(text),"%u/%u",unsigned(v.reportRight),unsigned(v.reportRight+v.reportWrong));
   else if(i==1)snprintf(text,sizeof(text),"%u",unsigned(v.reportWrong));
   else if(i==2)snprintf(text,sizeof(text),"%u",unsigned(v.reportEarned));
+  else if(i==3)snprintf(text,sizeof(text),"-%u",unsigned(v.reportStolen));
   else snprintf(text,sizeof(text),"-%u",unsigned(v.reportFine));
   const int left=x+22,right=x+w-22,nameEnd=left+labelWidth(names[i]),valueAt=right-labelWidth(text);
   label(c,left,y,names[i],0);

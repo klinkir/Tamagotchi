@@ -91,7 +91,6 @@ namespace NightUI {
 // Letting a guest in: the doorkeeper's tentacle reaches up from the bottom right and
 // presses the button where the door lever was; once it is in, the guest comes in.
 constexpr int32_t pressReachMs=430,pressDownMs=180,pressMs=820;
-
 // pressing: ms since A let the guest in, or -1. close: 0 the usual view of the window,
 // 1 face pressed to the opening (B at the window).
 static void draw(GFXcanvas1& c,const Visit& v,float camera,int shake,bool paused,
@@ -164,14 +163,14 @@ static void save(const Visit& v){
  Preferences p;if(!p.begin("nightvis",false))return;
  uint32_t state=uint32_t(v.id)|(uint32_t(v.shift)<<5)|(uint32_t(v.inShift)<<8)|(uint32_t(v.visits)<<11)|(uint32_t(v.money&8191)<<19);
  p.putUInt("progress",state);
- p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16));
+ p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16)|(uint32_t(v.shiftStolen)<<24));
  p.putUInt("shifts",v.shifts);p.end();
 }
 static void load(Visit& v){
  Preferences p;
  if(p.begin("nightvis",true)){
   uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);v.shifts=p.getUInt("shifts",0);p.end();
-  v.shiftRight=counts&255;v.shiftWrong=(counts>>8)&255;v.shiftEarned=(counts>>16)&255;
+  v.shiftRight=counts&255;v.shiftWrong=(counts>>8)&255;v.shiftEarned=(counts>>16)&255;v.shiftStolen=counts>>24;
   v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
  }
  v.problem();
@@ -331,6 +330,7 @@ static void runNightVisitors(){
 #endif
    }
    if(before==Hall&&!wasPaid&&v.paid&&v.correct&&v.served)gameTone(BUZZER,1047,55);
+   else if(before==Hall&&!wasPaid&&v.paid&&v.stolen)gameTone(BUZZER,196,160);   // The till robbed.
    if(before!=Report&&v.phase==Report)save(v);
    if(v.phase==Report&&(before!=Report||ageBefore<reportStampAge)&&v.age>=reportStampAge){
     // The stamp comes down: a thud for a reprimand, a short rising chime for a good shift.

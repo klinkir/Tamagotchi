@@ -129,7 +129,9 @@ struct State {
  struct Figure {
   float x=0,stride=0;       // stride: the walking swing, -1..1 (0 standing).
   float arm=0;              // 0 arms down .. 1 a hand raised to the face.
-  int8_t dir=1;uint8_t kind=0;   // kind 0 a hat, 1 bare head, 2 an umbrella.
+  // kind 0 an egg head with two feelers, 1 a mushroom cap, 2 eyes on stalks under an
+  // umbrella, 3 no legs: it glides on three wriggling tentacles.
+  int8_t dir=1;uint8_t kind=0;
  } figures[3];
  int figureCount=0;
  bool ember=false;int16_t emberX=0,emberY=0;   // The cigarette's glow, bright while drawing on it.
@@ -229,7 +231,7 @@ static void at(State& s,uint32_t t){
   w.dir=back?-1:1;
   w.x=back?walkerTo-f*(walkerTo-walkerFrom):walkerFrom+f*(walkerTo-walkerFrom);
   w.stride=sinf(walkAt*.0055f*6.2832f);
-  w.kind=hash(33,walkSlot)%3;
+  w.kind=hash(33,walkSlot)%4;
  }
 }
 
@@ -237,7 +239,8 @@ static void at(State& s,uint32_t t){
 // hides what is behind it, edged with a checker of dots. Nothing solid white but small lights.
 static bool dotted(int x,int y){return ((x+y)&1)==0;}
 
-// A person, in street pixels. Worked out at full size, then shrunk to the street round the feet.
+// A passer-by from the town's own folk (they are all aliens here), in street pixels. Worked
+// out at full size, then shrunk to the street round the feet.
 static bool figurePixel(const State::Figure& f,int x,int y,bool& light){
  if(fabsf(x-f.x)>26*figureSize)return false;
  const float dx=(x-f.x)/figureSize;
@@ -245,9 +248,23 @@ static bool figurePixel(const State::Figure& f,int x,int y,bool& light){
  const float stride=f.stride;
  const int bob=int(lroundf(fabsf(stride)*2));
  const int feet=figureFeet,hip=feet-30-bob,shoulder=hip-34,head=shoulder-9;
+ // The eyes glint: small lights, like the cars' glass.
+ const float eyeY=f.kind==0?head-2:f.kind==1?head+1:head-16;
+ const float eyeX=f.kind==2?5:3;
+ if(fabsf(fabsf(dx-f.dir*1.5f)-eyeX)<=1.1f&&fabsf(py0-eyeY)<=1.1f&&!(f.kind==0&&dx*f.dir<0)){
+  light=((int(lroundf(x))+int(lroundf(y)))&1)==0||f.kind==2;return true;
+ }
  const auto inside=[&](float px,float py)->bool{
-  // Legs: two swinging strokes from the hip.
-  for(const float side:{-1.0f,1.0f}){
+  if(f.kind==3){
+   // Three tentacles from under the coat, wriggling as it glides.
+   for(int k=-1;k<=1;++k){
+    const float t=(py-hip)/float(feet-hip);
+    if(t<0||t>1)continue;
+    const float wave=sinf(t*5+k*1.7f+stride*3.1f)*3*t;
+    if(fabsf(px-k*5*t-wave)<=3-t*1.5f)return true;
+   }
+  }else for(const float side:{-1.0f,1.0f}){
+   // Legs: two swinging strokes from the hip.
    const float swing=side*stride*9,t=(py-hip)/float(feet-hip);
    if(t>=0&&t<=1&&fabsf(px-swing*t)<=3)return true;
   }
@@ -261,14 +278,30 @@ static bool figurePixel(const State::Figure& f,int x,int y,bool& light){
    const float reach=front?raise*6:0;
    if(t>=0&&t<=1&&fabsf(px-side*(9+t*2)+side*stride*6*t-side*reach*t)<=2)return true;
   }
-  // Head.
-  if(px*px+(py-head)*(py-head)<=7*7)return true;
-  if(f.kind==0&&py>=head-10&&py<=head-4&&fabsf(px)<=(py>=head-6?11:6))return true;   // Hat.
-  if(f.kind==2){
-   // An umbrella held over the head.
-   const float top=head-30;
-   if(py>=top&&py<=top+12&&(px*px)/(26.0f*26)+((py-top-12)*(py-top-12))/(12.0f*12)<=1)return true;
-   if(fabsf(px-f.dir)<=1&&py>top+12&&py<shoulder)return true;
+  if(f.kind==0){
+   // A tall egg of a head and two feelers with knobs.
+   if((px*px)/(7.0f*7)+((py-head+3)*(py-head+3))/(12.0f*12)<=1)return true;
+   for(const float side:{-1.0f,1.0f}){
+    const float t=(head-13-py)/12.0f;
+    if(t>=0&&t<=1&&fabsf(px-side*(2+t*7))<=1.8f)return true;
+    if((px-side*9)*(px-side*9)+(py-head+26)*(py-head+26)<=3.2f*3.2f)return true;
+   }
+  }else if(f.kind==1){
+   // A small head under a broad mushroom cap.
+   if(px*px+(py-head-1)*(py-head-1)<=6*6)return true;
+   if(py>=head-11&&py<=head-3&&(px*px)/(15.0f*15)+((py-head+3)*(py-head+3))/(8.0f*8)<=1)return true;
+  }else{
+   // A round head; kind 2 has two eyes up on stalks under its umbrella.
+   if(px*px+(py-head)*(py-head)<=7*7)return true;
+   if(f.kind==2){
+    for(const float side:{-1.0f,1.0f}){
+     if(fabsf(px-side*4)<=1&&py>=head-15&&py<head-5)return true;
+     if((px-side*5)*(px-side*5)+(py-head+16)*(py-head+16)<=3*3)return true;
+    }
+    const float top=head-34;
+    if(py>=top&&py<=top+12&&(px*px)/(26.0f*26)+((py-top-12)*(py-top-12))/(12.0f*12)<=1)return true;
+    if(fabsf(px-f.dir*10)<=1&&py>top+12&&py<shoulder+4)return true;
+   }
   }
   return false;
  };
@@ -703,6 +736,20 @@ static void flap(GFXcanvas1& c,const Projection& near,int shutter,int shake,Box 
  }
 }
 
+// Ears, feelers and eyes on stalks swing on their own: each is a box of the portrait (that
+// holds only it) turned about the point where it grows from the head. It trails the
+// head's sway and wiggles a little besides. Portrait pixels; guest is the visit id (0-based).
+struct Limb{uint8_t guest;int16_t l,t,r,b,px,py;};
+static constexpr Limb limbs[]={
+ {1,12,66,52,104,52,88},{1,148,66,188,104,148,88},        // 2: eyes on stalks.
+ {4,16,0,70,64,70,40},{4,135,0,188,56,135,14},            // 5: feelers.
+ {8,60,0,96,40,80,42},{8,100,0,142,40,120,42},            // 9: ears.
+ {9,4,36,48,136,48,128},{9,152,36,196,136,152,128},       // 10: eyes on stalks.
+ {12,54,10,93,48,73,48},{12,133,8,167,46,150,46},         // 13: feelers on both heads.
+ {13,4,18,82,96,76,100},{13,118,18,196,96,124,100},       // 14: ears.
+ {16,14,10,56,64,46,66},{16,68,10,100,64,86,66},          // 17: eyes on stalks.
+};
+
 // Guests at the window are never quite still: their bodies wobble like jelly. The figure
 // breathes (stretches up and narrows, then settles), sways from side to side with the top
 // moving most, and a soft ripple runs down it. Each syllable they speak gives a little
@@ -729,6 +776,40 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
  const NightFace::Patch* faceHole=parts>=0&&NightFace::faceHoles[parts].bits?&NightFace::faceHoles[parts]:nullptr;
  const int faceShift=int(lroundf(swayPhase*s.w*.018f));
  const int stride=(s.w+7)/8;
+ // This guest's swinging parts, each with its turn now (sine and cosine).
+ struct Swing{const Limb* limb;float sn,cs;};
+ Swing swings[2];int swingCount=0;
+ if(parts>=0)for(const auto& limb:limbs){
+  if(limb.guest!=parts||swingCount>=2)continue;
+  const float side=swingCount?-1.0f:1.0f;
+  const float a=.11f*sinf(t*tau/1900+seed*1.7f-1.3f)+.045f*side*sinf(t*tau/760+seed+swingCount*2.1f);
+  swings[swingCount++]={&limb,sinf(a),cosf(a)};
+ }
+ // The rows the parts can reach, so the rest skip the check.
+ int swingTop=s.h,swingBottom=-1;
+ for(int k=0;k<swingCount;++k){swingTop=min(swingTop,swings[k].limb->t-12);swingBottom=max(swingBottom,swings[k].limb->b+12);}
+ // The picture's pixel at (x,y) once the swinging parts have turned: -1 where there is none.
+ const auto limbAt=[&](int x,int y,int& fx,int& fy)->bool{
+  for(int k=0;k<swingCount;++k){
+   const Limb& b=*swings[k].limb;
+   const float dx=x-b.px,dy=y-b.py;
+   // It bends rather than turns stiffly: nothing at the root, the whole turn at the tip, so
+   // the box's edges near the head do not tear.
+   const float ax=(b.l+b.r)*.5f-b.px,ay=(b.t+b.b)*.5f-b.py,reach=ax*ax+ay*ay;
+   const float bend=reach>0?min(1.0f,max(0.0f,(dx*ax+dy*ay)/reach*.5f)):1;
+   const float sn=swings[k].sn*bend,cs=1-(1-swings[k].cs)*bend;
+   const int ux=int(lroundf(b.px+dx*cs+dy*sn));
+   const int uy=int(lroundf(b.py-dx*sn+dy*cs));
+   const bool here=x>=b.l&&x<b.r&&y>=b.t&&y<b.b;
+   // Inside its box every pixel is the turned picture (empty where it swung away from);
+   // outside it, only what the part swings into.
+   if(!here&&!(ux>=b.l&&ux<b.r&&uy>=b.t&&uy<b.b))continue;
+   fx=-1;
+   if(ux>=0&&ux<s.w&&uy>=0&&uy<s.h&&(!s.mask||NightUI::pixelBit(s.mask,stride,ux,uy))){fx=ux;fy=uy;}
+   if(fx>=0||here)return true;
+  }
+  return false;
+ };
  // The portraits end at the chest. Below that the body carries on down to the bottom of
  // the window in the outline of its lowest row, shaded column by column as light as the
  // lowest band of the picture, with a dark edge down each side.
@@ -825,6 +906,13 @@ static void jellySprite(GFXcanvas1& c,const NightArt::Sprite& s,Box box,Box clip
     if(white&&!dither(sx,foot+k,int(16*(1-.6f*deep)+.5f)))white=false;
     c.drawPixel(dx,dy,white&&!rim);
     continue;
+   }
+   if(sy>=swingTop&&sy<=swingBottom){
+    int lx,ly;
+    if(sx>=0&&sx<s.w&&limbAt(sx,sy,lx,ly)){
+     if(lx>=0)c.drawPixel(dx,dy,NightUI::pixelBit(s.bits,stride,lx,ly));
+     continue;
+    }
    }
    if(!inFigure(sx,sy))continue;
    int fx=sx;   // Where in the picture this pixel's face comes from.

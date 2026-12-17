@@ -94,8 +94,10 @@ struct Visit {
  bool setDown=false;
  int held()const{int n=0;for(int i=0;i<dishCount;++i)n+=served&&!(plates&(1<<i))&&carrying!=i;return n;}
  // The running shift, and the report of the shift that just ended.
- uint8_t shiftRight=0, shiftWrong=0, shiftEarned=0;
- uint8_t reportRight=0, reportWrong=0, reportEarned=0, reportFine=0, reportShift=0;
+ uint8_t shiftRight=0, shiftWrong=0, shiftEarned=0, shiftStolen=0;
+ uint8_t reportRight=0, reportWrong=0, reportEarned=0, reportFine=0, reportShift=0, reportStolen=0;
+ // A guest let in by mistake does not pay: on his way past the till he takes coins out of it.
+ uint8_t stolen=0;
  uint16_t shifts=0;                          // Shifts worked so far: the report's number.
  bool accountant()const{return inShift==accountantTurn&&!angry&&!special;}
  int answer()const{return minus?sumA-sumB:sumA+sumB;}
@@ -165,7 +167,7 @@ struct Visit {
  }
  void atDoor(){
    inspected=zoom=admitted=paid=served=plate=false;
-   greeting=mutter=refusal=false;knock=true;shutter=0;enter(Door);
+   greeting=mutter=refusal=false;knock=true;shutter=0;stolen=0;enter(Door);
    seenAt=0;mimePeak=0;mimePartial=mimeLeaned=false;mimeLeanAt=0;
    flashed=revealed=false;flashAt=revealAt=chatAt=0;
  }
@@ -173,9 +175,9 @@ struct Visit {
  void summonAngry(uint8_t returns){angry=true;angryLeft=returns;angryTry=0;}
  // Closes the shift's books: the counts move to the report and the new shift starts at zero.
  void report(){
-   reportRight=shiftRight;reportWrong=shiftWrong;reportEarned=shiftEarned;reportFine=0;
+   reportRight=shiftRight;reportWrong=shiftWrong;reportEarned=shiftEarned;reportStolen=shiftStolen;reportFine=0;
    if(reportWrong>=reprimandMistakes){reportFine=money<reprimandFine?money:reprimandFine;money-=reportFine;}
-   shiftRight=shiftWrong=shiftEarned=0;
+   shiftRight=shiftWrong=shiftEarned=shiftStolen=0;
    enter(Report);
  }
  void decide(bool admit,bool eligible){
@@ -261,9 +263,17 @@ struct Visit {
    if(phase!=Hall||paid)return;
    paid=true;
    if(correct&&served){money+=payment();shiftEarned+=payment();}
+   else if(stealing()){
+    stolen=uint8_t(money<theft()?money:theft());
+    money-=stolen;
+    shiftStolen=uint8_t(shiftStolen+stolen>255?255:shiftStolen+stolen);
+   }
  }
  // The sigh after an unpaid visit is the slow, sad one.
  bool unpaid()const{return !(correct&&served);}
+ // Let in by mistake: he robs the till instead of paying (the angry one takes more).
+ bool stealing()const{return admitted&&!correct;}
+ int theft()const{return angry?3:2;}
  uint32_t sighLength()const{return unpaid()?sadSighDuration:sighDuration;}
  uint32_t knockAge()const{return unpaid()?sadKnockAge:restKnockAge;}
  int payment()const{return (wasClean?2:1)+(accountant()?1:0);}
