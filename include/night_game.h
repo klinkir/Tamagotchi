@@ -217,12 +217,12 @@ static void save(const Visit& v){
  uint32_t state=uint32_t(v.id)|(uint32_t(v.shift)<<5)|(uint32_t(v.inShift)<<8)|(uint32_t(v.visits)<<11)|(uint32_t(v.money&8191)<<19);
  p.putUInt("progress",state);
  p.putUInt("shift",uint32_t(v.shiftRight)|(uint32_t(v.shiftWrong)<<8)|(uint32_t(v.shiftEarned)<<16)|(uint32_t(v.shiftStolen)<<24));
- p.putUInt("shifts",v.shifts);p.putUInt("met",v.met);p.end();
+ p.putUInt("shifts",v.shifts);p.putUInt("met",v.met);p.putUInt("night",v.nightMs);p.end();
 }
 static void load(Visit& v){
  Preferences p;
  if(p.begin("nightvis",true)){
-  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);v.shifts=p.getUInt("shifts",0);v.met=p.getUInt("met",0);p.end();
+  uint32_t s=p.getUInt("progress",2),counts=p.getUInt("shift",0);v.shifts=p.getUInt("shifts",0);v.met=p.getUInt("met",0);v.nightMs=p.getUInt("night",0);p.end();
   v.shiftRight=counts&255;v.shiftWrong=(counts>>8)&255;v.shiftEarned=(counts>>16)&255;v.shiftStolen=counts>>24;
   v.id=(s&31)%25;v.shift=((s>>5)&7)%6;v.inShift=((s>>8)&7)%6;v.visits=(s>>11)&255;v.money=s>>19;
  }
@@ -282,6 +282,7 @@ static void runNightVisitors(){
  bool rulesOut=false,aWas=false;   // The rules sheet (a tap of A at the window).
  NightWindow::Motion rulesView;
  uint32_t aDownFor=0;
+ bool aFromDoor=false;   // A went down at the window (not to skip the rest before it).
  uint32_t gazeHeld=0;
  confirmClick();backClick();encDelta();
  while(true){
@@ -294,7 +295,8 @@ static void runNightVisitors(){
 #else
   const bool aHeld=digitalRead(BTN3)==LOW;
 #endif
-  const bool tapA=!aHeld&&aWas&&aDownFor<tapMs;
+  const bool tapA=!aHeld&&aWas&&aDownFor<tapMs&&aFromDoor;
+  if(aHeld&&!aWas)aFromDoor=v.phase==Door;
   aDownFor=aHeld?(aWas?aDownFor+dt:0):aDownFor;aWas=aHeld;
 #ifdef REAL_P4
   const bool zoom=false;
@@ -344,6 +346,7 @@ static void runNightVisitors(){
   else if(b){paused=true;gameNoTone(BUZZER);face.stopVoice();}
   else{
    face.advance(dt);
+   v.tick(dt);v.wait(dt);
    Phase before=v.phase;
    const bool wasPaid=v.paid;
    const bool flashedBefore=v.flashed;
@@ -444,7 +447,7 @@ static void runNightVisitors(){
    shutterDisplay={};look={};tilt={};camera={};face.reset(v.id,now);pressing=-1;
    }
    if(v.phase==Door&&!v.shutter&&v.age>=nextKnock)v.knock=true;
-   if(v.knock&&v.phase==Door&&!v.shutter){
+   if(v.knock&&v.phase==Door&&!v.shutter&&!v.away){
     v.knock=false;knockAt=v.knockAt=v.age;
     // The angry guest doesn't wait long before he bangs again.
     nextKnock=v.age+(v.angry?3200:v.hardKnock()?5000:8000+(v.id*213)%6000);
@@ -512,7 +515,7 @@ static void runNightVisitors(){
   if(first||int32_t(now-drawAt)>=0){
    drawAt+=32;if(int32_t(now-drawAt)>=0)drawAt=now+32;
    int shake=0;
-   if(v.phase==Door&&!v.shutter){
+   if(v.phase==Door&&!v.shutter&&!v.away){
     static const int hits[4][5]={{0,190,420,-1,-1},{0,280,-1,-1,-1},{0,120,260,480,-1},{0,110,220,330,440}};
     for(int hit:hits[v.hardKnock()?3:v.id%3])if(hit>=0&&v.age-knockAt>=unsigned(hit)&&v.age-knockAt<unsigned(hit+90)){
      const float t=float(v.age-knockAt-hit)/90;

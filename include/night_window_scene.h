@@ -1380,6 +1380,8 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
  if(visit.shutter>0){
   const Projection outside=farProjection(zoom,lookX,lookY,close);
   street(c,clip,streetProjection(zoom,lookX,lookY,close),millis());
+  // Between two guests: only the street.
+  if(visit.away){hatch(c,visit,near,shake,clip,close);finish();return;}
   if(visit.special){
    specialAtWindow(c,visit,outside,clip);
    hatch(c,visit,near,shake,clip,close);
@@ -1427,6 +1429,7 @@ static void draw(GFXcanvas1& c,const Night::Visit& visit,float zoom,float lookX,
  }
  hatch(c,visit,near,shake,clip,close);
  finish();
+ if(visit.away)return;   // Nobody there to bang on it.
  if(close<.5f&&visit.angry&&visit.phase==Night::Door&&!visit.shutter)angryFist(c,visit,near,shake);
  if(visit.hardKnock()&&visit.phase==Night::Door&&!visit.shutter)knockMarks(c,visit,near);
 }

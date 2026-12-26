@@ -81,19 +81,36 @@ static void panel(GFXcanvas1& c,int x,int y,int w,int h){
 // The admission rule of each shift, as shown on the window plate.
 static constexpr Icon rules[]={Icon::Eye,Icon::Eyes,Icon::Stalk,Icon::Gear,Icon::Helmet,Icon::Pair};
 
+// Seven-segment digits for the plate's clock: segments a..g as bits 0..6.
+static void digit(GFXcanvas1& c,int d,int x,int y,int w,int h,int t){
+ static constexpr uint8_t seg[10]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+ const uint8_t s=seg[d%10];const int m=y+h/2-t/2;
+ if(s&1)c.fillRect(x+t,y,w-2*t,t,0);
+ if(s&2)c.fillRect(x+w-t,y+t,t,h/2-t,0);
+ if(s&4)c.fillRect(x+w-t,m+t,t,y+h-t-m-t,0);
+ if(s&8)c.fillRect(x+t,y+h-t,w-2*t,t,0);
+ if(s&16)c.fillRect(x,m+t,t,y+h-t-m-t,0);
+ if(s&32)c.fillRect(x,y+t,t,h/2-t,0);
+ if(s&64)c.fillRect(x+t,m,w-2*t,t,0);
+}
+// The clock: hours and minutes, the colon blinking with the seconds of real time.
+static void clock(GFXcanvas1& c,int minutes,int x,int y,int w,int h){
+ const int dh=min(h*3/5,w*2/5),t=max(1,dh/8),gap=1,dw=max(5,min(dh*11/20,(w-6-5*gap-t)/4));
+ const int total=4*dw+3*gap+2*gap+t,left=x+(w-total)/2,top=y+(h-dh)/2;
+ const int hh=minutes/60,mm=minutes%60;
+ int at=left;
+ digit(c,hh/10,at,top,dw,dh,t);at+=dw+gap;
+ digit(c,hh%10,at,top,dw,dh,t);at+=dw+gap;
+ if(millis()/500%2==0){c.fillRect(at,top+dh/3-t/2,t,t,0);c.fillRect(at,top+dh*2/3-t/2,t,t,0);}
+ at+=t+gap;
+ digit(c,mm/10,at,top,dw,dh,t);at+=dw+gap;
+ digit(c,mm%10,at,top,dw,dh,t);
+}
+
 static void windowPlate(GFXcanvas1& c,const Night::Visit& v,int x,int y,int w,int h){
  panel(c,x,y,w,h);
- if(v.pairRule()){
-  // Two signs, either will do: side by side with a slash between them.
-  const int size=min(h/2,w*3/16),gap=w/2-2*size;
-  const int a=x+gap/3,b=x+w/2-gap/3-size,top=y+(h-size)/2;
-  icon({c,a,top,size},rules[v.shift]);
-  icon({c,b,top,size},rules[Night::ruleSecond[v.shift]]);
-  c.drawLine(a+size+(b-a-size)/2+2,top,a+size+(b-a-size)/2-2,top+size,0);
- }else{
-  const int size=h*2/3;
-  icon({c,x+w/8,y+(h-size)/2,size},rules[v.shift]);
- }
+ // The left half is the night's clock (the rules are on the hatch and on the sheet under A).
+ clock(c,v.clockMinutes(),x,y,w/2,h);
  c.drawFastVLine(x+w/2,y+5,h-10,0);
  const auto action=v.phase==Night::Refused?Icon::Reject:!v.shutter?Icon::Dial:Icon::Look;
  const bool canAdmit=v.inspected&&v.phase==Night::Door;

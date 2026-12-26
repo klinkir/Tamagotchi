@@ -18,14 +18,15 @@ constexpr uint32_t sadKnockAge=500;        // Unpaid: no calm brow-wipe, the nex
 constexpr uint32_t sighSkipAge=500;
 constexpr uint32_t restKnockAge=1800;      // Wiping his brow (slowly), he hears the next guest knock.
 // The accountant pushes a calculator into the window instead of being checked against the rule.
-constexpr uint8_t accountantTurn=3;          // Fourth guest of every shift.
+constexpr uint8_t accountantTurn=3;          // Fourth guest of a shift...
+constexpr uint8_t accountantEvery=3;         // ...of every third shift only (the second, fifth, eighth...).
 constexpr uint32_t calculatorPushDuration=700;
 constexpr uint32_t answerShowDuration=1100;  // Result on the screen, then the calculator withdraws.
 constexpr uint32_t accountantLeaveDuration=1700;  // A wrong answer: he turns away and walks off.
 // Now and then an angry guest turns up between two others. No rule ever lets him in; turned
 // away, he bangs on the door at once and is back at the window. He gives up after the
 // second time, rarely only after the third.
-constexpr uint8_t angryChance=10;          // About one visit in this many.
+constexpr uint8_t angryChance=5;           // About one visit in this many.
 constexpr uint8_t angryStubborn=4;         // One angry guest in this many comes a third time.
 // Three special guests also drop in between the regulars now and then, each with a little
 // scene of their own: the fake inspector, the courier with a live parcel, and the mime.
@@ -49,6 +50,10 @@ constexpr int impostorTheft=5;
 // may come in, so each face has to be checked for both. Pairs where one sign never shows
 // without the other (stalks, the robot and two heads all have two eyes) are left out.
 constexpr uint16_t pairShifts=2;
+constexpr int shiftStart=22*60;              // The night starts at 22:00 and ends with its sixth guest.
+constexpr uint32_t minuteMs=2000;           // A minute of the night at the window.
+constexpr uint32_t awayFast=12;             // While nobody is at the door the clock runs this much faster.
+constexpr uint32_t awayMin=4000,awayMax=10000;  // Empty street after a guest is sent away, ms.
 constexpr uint8_t ruleSecond[6]={4,0,5,4,2,0};   // Eye|Helmet, Eyes|Eye, Stalk|Pair, Robot|Helmet, Helmet|Stalk, Pair|Eye.
 // After the sixth guest of a shift a report sums it up. Three mistakes earn a reprimand and a fine.
 constexpr uint8_t reprimandMistakes=3;
@@ -124,7 +129,22 @@ struct Visit {
  // Bangs on the hatch instead of knocking: the angry guest, and an evil double who gives
  // himself away by it (a heavy fist, louder, with the hatch shaking where it lands).
  bool hardKnock()const{return angry||evil();}
- bool accountant()const{return inShift==accountantTurn&&!angry&&!special;}
+ // The night's clock: from 22:00, a minute every 2 s, faster while the street is empty.
+ // Stops at 06:00 if a shift drags on, and stands still while the report is out.
+ uint32_t nightMs=0;      // Night time gone this shift, in ms of the clock at normal pace.
+ uint16_t reportEnd=0;    // The clock when the reported shift ended.
+ int clockMinutes()const{return (shiftStart+min(480,int(nightMs/minuteMs)))%1440;}
+ void tick(uint32_t dt){if(phase!=Report)nightMs+=away?dt*awayFast:dt;}
+ // Nobody at the door yet: the last guest was sent away, the next one comes in this many ms.
+ // Open the hatch meanwhile and there is only the street.
+ uint32_t away=0;
+ void wait(uint32_t dt){
+   if(phase!=Door||!away)return;
+   away=dt>=away?0:away-dt;
+   if(!away&&shutter>=34)look();   // Comes up to the open window: seen at once.
+ }
+ bool accountantTurnNow()const{return inShift==accountantTurn&&shifts%accountantEvery==1;}
+ bool accountant()const{return accountantTurnNow()&&!angry&&!special;}
  int answer()const{return minus?sumA-sumB:sumA+sumB;}
  // The sum depends only on saved progress, so a reloaded game shows the same one.
  void problem(){
@@ -137,7 +157,7 @@ struct Visit {
    guess=0;answered=answerOk=false;calculatorAge=answerAge=0;keyRow=keyCol=1;digits=0;
    // Whether this regular is a double, also from saved progress only.
    uint32_t e=(h^(shifts*0x27d4eb2du))*0x165667b1u;e^=e>>15;
-   impostor=shifts>=impostorShifts&&inShift!=accountantTurn&&e%impostorChance==0;
+   impostor=shifts>=impostorShifts&&!accountantTurnNow()&&e%impostorChance==0;
    mark=uint8_t((e>>8)%impostorMarks);
  }
  bool calculatorReady()const{
@@ -173,6 +193,8 @@ struct Visit {
  }
  void enter(Phase next){phase=next;age=0;}
  void next(){
+   // After the rest the next guest has already knocked; one sent away leaves the street empty a while.
+   const bool sentAway=phase==Refused;
    ++serial;
    if(special){special=NoSpecial;atDoor();return;}   // The regular whose turn it was.
    if(angry){
@@ -185,12 +207,15 @@ struct Visit {
    }
    id=(id+7)%25;
    const bool shiftOver=++inShift==6;
+   if(shiftOver){reportEnd=uint16_t(clockMinutes());nightMs=0;}
    if(shiftOver){inShift=0;reportShift=shift;shift=(shift+1)%6;++shifts;}
    atDoor();
    problem();
+   // The report is break enough: a new shift opens at 22:00 with a guest already there.
+   if(sentAway&&!shiftOver)away=awayMin+(serial*2654435761u>>8)%(awayMax-awayMin);
    if(shiftOver){report();return;}
    uint32_t h=serial*2654435761u^0x5bd1e995u;h^=h>>15;h*=0x2c1b3c6du;h^=h>>12;
-   if(inShift==accountantTurn)return;
+   if(accountantTurnNow())return;
    if(h%angryChance==0)summonAngry((h>>8)%angryStubborn==0?2:1);
    else if((h>>12)%specialChance==0)summonSpecial(Special(Inspector+(h>>20)%specialKinds));
  }
@@ -218,6 +243,10 @@ struct Visit {
    if(admit){admitted=true;wasClean=!dirty;enter(Entry);}
    else {refusal=true;zoom=false;enter(Refused);}
  }
+ void look(){
+   inspected=true;greeting=true;seenAt=age;
+   if(!angry&&!special&&!accountant())met|=1u<<id;
+ }
  void window(int step){
    if(phase!=Door||!step)return;
    const int was=shutter;
@@ -225,10 +254,7 @@ struct Visit {
    if(shutter>100)shutter=100;
    if(shutter<0)shutter=0;
    if(special==Puppeteer&&!revealed&&was>puppeteerReveal&&shutter<=puppeteerReveal&&shutter>0){revealed=true;revealAt=age;}
-   if(shutter>=34&&!inspected){
-    inspected=true;greeting=true;seenAt=age;
-    if(!angry&&!special&&!accountant())met|=1u<<id;
-   }
+   if(shutter>=34&&!inspected&&!away)look();
    if(special==Mime&&inspected){
      if(!mimePartial&&shutter>mimePeak)mimePeak=uint8_t(shutter);
      if(step<0&&shutter>0&&shutter+mimePartialClose<=mimePeak)mimePartial=true;

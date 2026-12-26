@@ -946,8 +946,8 @@ static void report(GFXcanvas1& c,const Visit& v){
  const char* title="ОТЧЁТ О СМЕНЕ";
  label(c,x+w/2-labelWidth(title,2)/2+1,top+16,title,0,2,2);
  c.fillRect(x+20,top+46,w-40,1,0);
- char text[24];
- snprintf(text,sizeof(text),"Смена %u",unsigned(v.shifts?v.shifts:1));
+ char text[40];
+ snprintf(text,sizeof(text),"Смена %u, 22:00 - %02u:%02u",unsigned(v.shifts?v.shifts:1),unsigned(v.reportEnd/60),unsigned(v.reportEnd%60));
  label(c,x+w/2-labelWidth(text)/2,top+52,text,0);
  // The rows, with a dotted leader to the number.
  // The rows: right, mistakes, earned, then what thieves took and the fine, when there are any.

@@ -68,14 +68,16 @@ static void checkSceneEdges(GFXcanvas1& c){
  assert(memcmp(c.getBuffer(),NightArt::overview.bits,6*40)==0);
  assert(memcmp(c.getBuffer()+232*40,NightArt::overview.bits+232*40,8*40)==0);
  std::set<uint32_t> plaques;
- for(guest.shift=0;guest.shift<6;++guest.shift){
+ // The plate shows the night's clock: another picture every minute.
+ for(int minute=0;minute<6;++minute){
+  guest.nightMs=minute*Night::minuteMs;
   NightUI::draw(c,guest,0,0,false);
   uint32_t hash=2166136261u;
   for(int y=179;y<230;++y)for(int x=46;x<139;++x)hash=(hash^c.getPixel(x,y))*16777619u;
   plaques.insert(hash);
  }
  assert(plaques.size()==6);
- guest.shift=0;
+ guest.nightMs=0;
  guest.enter(Night::Choose);
  NightUI::draw(c,guest,0,0,false);
  assert(memcmp(c.getBuffer(),NightArt::table.bits,16*40)==0);
@@ -98,7 +100,7 @@ static void checkSceneEdges(GFXcanvas1& c){
  NightUI::draw(c,guest,0,0,true);
  assert(memcmp(c.getBuffer()+224*40,room+224*40,16*40)==0);
  snapshot(c,"pause.pbm");
- puts("PASS: scene edges, six rule plaques, local coin counter and pause card");
+ puts("PASS: scene edges, six minutes on the plate's clock, local coin counter and pause card");
 }
 static void checkSideLook(GFXcanvas1& c){
  Night::Visit guest;
@@ -267,7 +269,7 @@ int main(){
  v.decide(true,true);assert(v.phase==Refused);
  v.update(600,false);assert(v.id==id);
  v.update(1,true);assert(v.id!=id&&v.phase==Door);
- v.window(100);v.decide(true,true);v.decide(true,true);assert(v.phase==Entry);
+ v.wait(awayMax);v.window(100);v.decide(true,true);v.decide(true,true);assert(v.phase==Entry);
  GFXcanvas1 c(320,240);
  checkSceneEdges(c);
  checkPrivateMeal(c);
@@ -305,10 +307,11 @@ int main(){
  NightUI::draw(c,v,1,0,false,{true,false},-1);snapshot(c,"blink.pbm");
  NightUI::draw(c,v,1,0,false,{false,true},-1);snapshot(c,"speech.pbm");
  v.dirty=true;v.decide(true,true);assert(!v.wasClean);v.update(0,true);v.serve();v.update(1050);v.remove();v.sweep();v.update(2100);v.update(0,true);assert(v.money==3);
+ while(v.angry||v.special)v.next();
  std::set<int> ids;for(int i=0;i<25;i++){ids.insert(v.id);do v.next();while(v.angry||v.special);}   // The angry guest comes in between.
  assert(ids.size()==25);
  {
-  Visit right;right.inShift=accountantTurn;right.problem();
+  Visit right;right.shifts=1;right.inShift=accountantTurn;right.problem();
   const int sum=right.answer();assert(right.accountant()&&sum>0&&sum<=20);
   right.window(100);assert(right.inspected&&!right.calculatorReady());
   right.submit();assert(!right.answered);
@@ -323,7 +326,7 @@ int main(){
   right.moveKey(0,-1);assert(right.key()==ClearKey);right.pressKey();assert(right.guess==0&&!right.digits);
   right.guess=sum;right.submit();assert(right.answered&&right.answerOk);
   right.update(answerShowDuration);assert(right.phase==Entry&&right.correct);
-  Visit wrong;wrong.inShift=accountantTurn;wrong.problem();
+  Visit wrong;wrong.shifts=1;wrong.inShift=accountantTurn;wrong.problem();
   wrong.window(100);wrong.update(calculatorPushDuration);
   wrong.guess=wrong.answer()+1;wrong.submit();wrong.update(answerShowDuration);
   assert(wrong.phase==Refused&&!wrong.correct);
@@ -373,6 +376,20 @@ int main(){
   assert(fined.reportFine==2&&fined.money==0);
  }
  {
+  // The night's clock: a minute every 2 s, faster while the street is empty after a refusal;
+  // it stands still during the report and the next shift opens at 22:00.
+  Visit n;n.inShift=1;n.tick(minuteMs*61);assert(n.clockMinutes()==23*60+1);
+  n.window(100);n.decide(false,false);n.update(0,true);
+  assert(n.phase==Door&&n.away>=awayMin&&n.away<awayMax);
+  const uint32_t before=n.nightMs;n.tick(100);assert(n.nightMs==before+100*awayFast);
+  n.window(100);assert(!n.inspected);          // Only the street.
+  n.wait(awayMax);assert(!n.away&&n.inspected);  // Comes up to the open window.
+  Visit e;e.inShift=5;e.tick(minuteMs*300);e.window(100);e.decide(false,false);e.update(0,true);
+  assert(e.phase==Report&&e.reportEnd==3*60&&!e.away);
+  e.tick(reportDuration);assert(e.clockMinutes()==shiftStart);
+  Visit l;l.tick(minuteMs*2000);assert(l.clockMinutes()==6*60);
+ }
+ {
   // The angry guest: never eligible, back at once when sent away, gone after his returns
   // run out; the guest whose turn it was comes next. Sending him away isn't scored.
   Visit g;g.id=4;g.inShift=1;g.summonAngry(1);
@@ -390,10 +407,10 @@ int main(){
   Visit run;int seen=0,visits=0;
   for(int i=0;i<600;++i){
    if(run.phase==Report)run.enter(Door);
-   if(run.angry){++seen;assert(run.inShift!=accountantTurn);run.angry=false;}
+   if(run.angry){++seen;assert(!run.accountantTurnNow());run.angry=false;}
    run.next();++visits;
   }
-  assert(seen>visits/40&&seen<visits/5);
+  assert(seen>visits/20&&seen<visits/3);
  }
  {
   // Special guests: judged by the rule, the regular whose turn it was comes after them,
@@ -427,7 +444,7 @@ int main(){
   Visit run;int seen=0,visits=0;
   for(int i=0;i<800;++i){
    if(run.phase==Report)run.enter(Door);
-   if(run.special){++seen;assert(run.inShift!=accountantTurn);}
+   if(run.special){++seen;assert(!run.accountantTurnNow());}
    run.angry=false;run.next();++visits;
   }
   assert(seen>visits/40&&seen<visits/4);
